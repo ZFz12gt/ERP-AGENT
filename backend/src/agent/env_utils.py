@@ -16,7 +16,9 @@ def load_env():
     project_root = Path(__file__).parent.parent.parent
     env_file = project_root / ".env"
     if env_file.exists():
-        load_dotenv(env_file, override=True)
+        # override=False：真实环境变量优先于 .env，否则部署平台注入的配置会被
+        # 仓库里的 .env 默写覆盖。
+        load_dotenv(env_file, override=False)
     else:
         print(f"⚠️ .env file not found at {env_file}")
 

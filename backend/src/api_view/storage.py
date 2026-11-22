@@ -164,10 +164,10 @@ class LocalStorage:
 def build_storage() -> tuple[Any, Any, Any]:
     """返回 ``(storage, checkpointer, store)``。
 
-    MongoDB 连不上时三个都换成内存/本地实现，服务照常启动：
-    - checkpointer / store 用 langgraph 内存版（进程退出即丢）
-    - 会话与展示消息落到 ``backend/.data/state.json``（重启后还在）
+    MongoDB 连不上时：``STORAGE_ALLOW_LOCAL_FALLBACK`` 为真才降级为本地文件 +
+    langgraph 内存实现；默认假，生产环境宁可启动失败，不要静默降级成单进程存储。
     """
+    from ..agent.env_utils import get_env_bool
     from .web_config import MONGODB_URI, MONGODB_DB_NAME, get_db, mongo_available
 
     if mongo_available(MONGODB_URI):
@@ -190,6 +190,12 @@ def build_storage() -> tuple[Any, Any, Any]:
             )
         except Exception as exc:  # 依赖缺失或驱动异常，继续降级
             web_logger.warning(f"MongoDB storage init failed ({exc}), using local file")
+
+    if not get_env_bool("STORAGE_ALLOW_LOCAL_FALLBACK", False):
+        raise RuntimeError(
+            f"MongoDB 不可用（{MONGODB_URI}）。生产环境不允许静默降级；"
+            "本地开发如需单进程存储，设置 STORAGE_ALLOW_LOCAL_FALLBACK=true。"
+        )
 
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.store.memory import InMemoryStore

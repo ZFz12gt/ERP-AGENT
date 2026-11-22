@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 
 from .api.chat import router as chat_router
 from .api.history import router as history_router
+from .agent_loader import agent_loader
 from .web_config import close_mongo_client
 from ..agent.log_utils import web_logger
 from ..agent.backends.sandbox_manager import sandbox_manager
@@ -51,6 +52,8 @@ async def lifespan(app: FastAPI):
     stop_event = asyncio.Event()
     maintenance_task = None
     try:
+        # 存储配置错误（如生产未连上 Mongo）在启动时就暴露，而不是第一条请求才 500。
+        await agent_loader.initialize()
         # 预热失败不阻止 Web 服务启动；首个请求仍会按需创建并回退到 LocalShell。
         await asyncio.to_thread(sandbox_manager.ensure_warm_pool)
         maintenance_task = asyncio.create_task(

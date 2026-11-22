@@ -164,13 +164,6 @@ class CustomOpenSandbox(BaseSandbox):
     # 文件操作 — 真实实现（通过 docker exec / tar 流）
     # ============================================================
 
-    def read_file(self, path: str) -> str:
-        """读取沙箱内文件内容（文本）"""
-        resp = self.execute(f"cat '{path}'")
-        if resp.exit_code != 0:
-            raise FileNotFoundError(f"Cannot read file: {path} — {resp.output}")
-        return resp.output
-
     def read_file_bytes(self, path: str) -> bytes:
         """读取沙箱内文件内容（二进制，base64 传输）"""
         resp = self.execute(f"base64 '{path}'")
@@ -197,53 +190,10 @@ class CustomOpenSandbox(BaseSandbox):
             raise IOError(f"Cannot write file: {path} — {resp.output}")
         return f"OK: {path}"
 
-    def list_dir(self, path: str = ".") -> list[str]:
-        """列出沙箱内目录内容"""
-        resp = self.execute(f"ls -1 '{path}'")
-        if resp.exit_code != 0:
-            raise FileNotFoundError(f"Cannot list dir: {path} — {resp.output}")
-        items = [line.strip() for line in resp.output.strip().split("\n") if line.strip()]
-        return items
-
     def file_exists(self, path: str) -> bool:
         """检查文件是否存在"""
         resp = self.execute(f"test -e '{path}' && echo YES || echo NO")
         return "YES" in resp.output
-
-    def is_directory(self, path: str) -> bool:
-        """检查路径是否为目录"""
-        resp = self.execute(f"test -d '{path}' && echo YES || echo NO")
-        return "YES" in resp.output
-
-    def edit_file(self, path: str, old_text: str, new_text: str) -> str:
-        """编辑文件：替换文本块"""
-        content = self.read_file(path)
-        if old_text not in content:
-            return f"Error: old_text not found in {path}"
-        content = content.replace(old_text, new_text, 1)
-        return self.write_file(path, content)
-
-    def glob(self, pattern: str, base_path: str = ".") -> list[str]:
-        """文件模式匹配（支持递归）"""
-        resp = self.execute(f"find '{base_path}' -path '{pattern}' -type f 2>/dev/null | head -200")
-        if resp.exit_code != 0:
-            return []
-        return [line.strip() for line in resp.output.strip().split("\n") if line.strip()]
-
-    def grep(self, pattern: str, path: str = ".", recursive: bool = True) -> list[str]:
-        """在文件中搜索文本模式"""
-        flag = "-rn" if recursive else "-n"
-        resp = self.execute(f"grep {flag} '{pattern}' '{path}' 2>/dev/null | head -100")
-        if resp.exit_code != 0:
-            return []
-        return [line.strip() for line in resp.output.strip().split("\n") if line.strip()]
-
-    def mkdir(self, path: str) -> str:
-        """创建目录（含父目录）"""
-        resp = self.execute(f"mkdir -p '{path}'")
-        if resp.exit_code != 0:
-            raise IOError(f"Cannot mkdir: {path} — {resp.output}")
-        return f"OK: {path}"
 
     def rm(self, path: str) -> str:
         """删除文件或目录"""
@@ -258,27 +208,6 @@ class CustomOpenSandbox(BaseSandbox):
         if resp.exit_code != 0:
             raise IOError(f"Cannot cp: {src} -> {dst} — {resp.output}")
         return f"OK: {src} -> {dst}"
-
-    def mv(self, src: str, dst: str) -> str:
-        """移动文件或目录"""
-        resp = self.execute(f"mv '{src}' '{dst}'")
-        if resp.exit_code != 0:
-            raise IOError(f"Cannot mv: {src} -> {dst} — {resp.output}")
-        return f"OK: {src} -> {dst}"
-
-    def cat(self, path: str) -> str:
-        """读取文件内容（同 read_file）"""
-        return self.read_file(path)
-
-    def pwd(self) -> str:
-        """获取当前工作目录"""
-        resp = self.execute("pwd")
-        return resp.output.strip()
-
-    def env(self) -> str:
-        """获取沙箱环境变量"""
-        resp = self.execute("env")
-        return resp.output
 
     # ============================================================
     # 生命周期
