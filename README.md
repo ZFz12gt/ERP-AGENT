@@ -208,14 +208,16 @@ cd backend
 ### 2. Docker 安全沙箱（7 层防护）
 ```
 1. --read-only          文件系统只读
-2. --tmpfs /tmp         临时目录内存挂载（限制大小）
+2. --tmpfs              可写区域：/workspace 1g(exec)、/tmp 256m(noexec)、/skills 128m
 3. --memory="512m"      内存上限
 4. --cpus="1.0"         CPU 上限
 5. --network bridge     网络隔离/受限
 6. --cap-drop ALL       移除所有 Linux Capability
 7. --security-opt       seccomp 系统调用白名单
 ```
-支持可扩展多语言运行时：Python / Go / Node.js
+Python 依赖装到 `/workspace/python-packages`（pip 默认阿里云镜像），不写只读根目录。
+`/workspace` 必须显式带 `exec`：pip 装进去的 C 扩展（numpy 等）要 mmap，
+Docker 给 tmpfs 默认补的 `noexec` 会让它们加载失败。
 
 ### 3. 沙箱五态生命周期管理
 ```

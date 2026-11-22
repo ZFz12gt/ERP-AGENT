@@ -283,11 +283,12 @@ def generate_chart(
         sandbox.write_file(params_path, json.dumps(params, ensure_ascii=False))
         sandbox.write_file(script_path, CHART_SCRIPT)
 
-        # 安装依赖（仅首次，后续复用工作区缓存）
-        sandbox.execute(
+        # 依赖装到 /workspace/python-packages（容器已设 PIP_TARGET / PYTHONPATH）。
+        # 不吞错误：装不上时的真实原因要能出现在返回结果里。
+        install = sandbox.execute(
             "python -c 'import matplotlib' 2>/dev/null || "
-            "pip install -q matplotlib numpy 2>/dev/null || true",
-            timeout=60,
+            "pip install -q matplotlib numpy",
+            timeout=180,
         )
 
         # 在沙箱内执行图表生成
@@ -319,6 +320,8 @@ def generate_chart(
                 return f"图表生成后文件未找到: {output_path}"
         else:
             error_msg = result.output[:500] if result.output else "未知错误"
+            if install.exit_code != 0:
+                error_msg += f"\n依赖安装失败：{install.output[-300:]}"
             return f"图表生成失败: {error_msg}"
 
     except Exception as e:

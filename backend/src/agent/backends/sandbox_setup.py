@@ -1,5 +1,5 @@
 """
-沙箱创建 + 安全防护 + 多语言运行时初始化
+沙箱创建 + 安全防护
 
 Harness 核心思想：
 1. 文件系统只读 (--read-only) + tmpfs 可写区域
@@ -7,7 +7,7 @@ Harness 核心思想：
 3. 网络隔离 (--network none 或受限网络)
 4. Linux Capability 全部移除
 5. seccomp 系统调用白名单
-6. 可扩展多语言运行时（Python / Go / Node.js）
+6. Python 依赖装到可写的 /workspace/python-packages
 
 沙箱由 SandboxManager 统一管理，不直接暴露给 Agent。
 """
@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from .custom_opensandbox import CustomOpenSandbox
 from ..log_utils import sandbox_logger
 from ..config import SANDBOX_WORK_DIR, SANDBOX_IMAGE, SANDBOX_ALLOW_BASIC_FALLBACK
+from ..config import SANDBOX_PIP_INDEX_URL
+from ..config import SANDBOX_TMPFS_SIZE, SANDBOX_WORKSPACE_SIZE
 
 
 # ============================================================
@@ -38,7 +40,7 @@ class SandboxConfig:
     memory_limit: str = "512m"
     cpu_limit: float = 1.0
     network_mode: str = "bridge"          # "none" = 完全隔离, "bridge" = 受限
-    tmpfs_size: str = "128m"
+    tmpfs_size: str = SANDBOX_TMPFS_SIZE
     drop_all_caps: bool = True
     use_seccomp: bool = True
     seccomp_path: str = ""                # 空则使用内置 seccomp.json
@@ -135,7 +137,10 @@ def create_secure_sandbox(config: SandboxConfig | None = None) -> CustomOpenSand
         "pids_limit": 256,
         "tmpfs": {
             "/tmp": f"rw,noexec,nosuid,size={config.tmpfs_size}",
-            "/workspace": f"rw,noexec,nosuid,size=256m",
+            # /workspace 必须显式写 exec：docker 给 --tmpfs 默认加 nodev,noexec，
+            # 而 pip 装到工作区的 .so 需要 mmap(PROT_EXEC)，否则 numpy 报
+            # failed to map segment from shared object。
+            "/workspace": f"rw,nosuid,exec,size={SANDBOX_WORKSPACE_SIZE}",
             # ``--read-only`` 会让根目录下的 /skills 不可写；Skills 同步、
             # 用户 Skills 恢复都必须在独立的可写挂载点完成。
             "/skills": "rw,nosuid,nodev,size=128m",
@@ -168,6 +173,8 @@ def create_secure_sandbox(config: SandboxConfig | None = None) -> CustomOpenSand
         # 根文件系统保持只读时，第三方依赖安装到工作区而非 /usr/local。
         "PIP_TARGET": "/workspace/python-packages",
         "PYTHONPATH": "/workspace/python-packages",
+        "PIP_INDEX_URL": SANDBOX_PIP_INDEX_URL,
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     }
     environment.update(config.env_vars)
 

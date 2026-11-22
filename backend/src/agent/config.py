@@ -82,6 +82,13 @@ SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS = get_env_int(
 # 默认 false（fail-closed）：宁可让本次沙箱不可用、走 LocalShell 回退，
 # 也不要在用户不知情的情况下用裸容器执行代码。
 SANDBOX_ALLOW_BASIC_FALLBACK = get_env_bool("SANDBOX_ALLOW_BASIC_FALLBACK", False)
+# 沙箱内 pip 源。默认阿里云：国内直连 pypi.org 经常超时，而安装失败被
+# `|| true` 吞掉后只会表现为 "ModuleNotFoundError"，很难定位。
+SANDBOX_PIP_INDEX_URL = get_env("PIP_INDEX_URL") or "https://mirrors.aliyun.com/pypi/simple/"
+# tmpfs 大小。matplotlib + numpy 解包后约 150MB，256m 的工作区装不下，
+# pip 会以 [Errno 28] No space left on device 失败。
+SANDBOX_WORKSPACE_SIZE = get_env("SANDBOX_WORKSPACE_SIZE", "1g")
+SANDBOX_TMPFS_SIZE = get_env("SANDBOX_TMPFS_SIZE", "256m")
 
 # ============ Store 命名空间 ============
 SKILLS_STORE_NAMESPACE = ("persisted-skills",)

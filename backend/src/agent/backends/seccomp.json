@@ -54,6 +54,7 @@
         "ioprio_get", "ioprio_set",
         "io_setup", "io_submit",
         "io_uring_enter", "io_uring_register", "io_uring_setup",
+        "ioctl",
         "ipc",
         "kill",
         "landlock_add_rule", "landlock_create_ruleset",
