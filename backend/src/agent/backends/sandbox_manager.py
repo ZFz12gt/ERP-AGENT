@@ -21,16 +21,37 @@
 - 超时回收闲置沙箱（默认 30 分钟）
 """
 
+import os
 import threading
 import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
 from ..config import SANDBOX_IDLE_TIMEOUT_MINUTES, SANDBOX_WARM_POOL_SIZE
+from ..env_utils import tcp_reachable
 from ..log_utils import sandbox_logger
 from ..observability import measured
 from .custom_opensandbox import CustomOpenSandbox
 from .sandbox_setup import SandboxConfig, create_secure_sandbox
+
+
+_MONGO_ENABLED: bool | None = None
+
+
+def _mongo_enabled() -> bool:
+    """MongoDB 在本地常常没起。探测一次并缓存，避免每次认领都等 3 秒超时。"""
+    global _MONGO_ENABLED
+    if _MONGO_ENABLED is None:
+        _MONGO_ENABLED = tcp_reachable(
+            os.getenv("MONGODB_URI", "mongodb://localhost:27017"),
+            default_port=27017,
+        )
+        if not _MONGO_ENABLED:
+            sandbox_logger.warning(
+                "MongoDB unavailable, sandbox cache disabled (user→container "
+                "mapping stays in memory)"
+            )
+    return _MONGO_ENABLED
 
 # ============================================================
 # 沙箱状态枚举
@@ -334,6 +355,8 @@ class SandboxManager:
 
     def _persist_to_mongodb(self, entry: SandboxEntry):
         """将沙箱映射持久化到 MongoDB"""
+        if not _mongo_enabled():
+            return
         try:
             import os
 
@@ -358,6 +381,8 @@ class SandboxManager:
 
     def _restore_from_mongodb(self, user_id: str) -> CustomOpenSandbox | None:
         """从 MongoDB 恢复沙箱映射"""
+        if not _mongo_enabled():
+            return None
         try:
             import os
 
@@ -421,6 +446,8 @@ class SandboxManager:
 
     def _cleanup_mongodb_cache(self, user_id: str):
         """清理 MongoDB 中的无效缓存"""
+        if not _mongo_enabled():
+            return
         try:
             import os
 

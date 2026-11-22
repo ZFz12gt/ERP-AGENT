@@ -4,7 +4,9 @@
 """
 
 import os
+import socket
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -35,6 +37,22 @@ def get_env_bool(key: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def tcp_reachable(uri: str, default_port: int, timeout: float = 0.8) -> bool:
+    """探测主机端口是否能建立 TCP 连接（不跑认证）。
+
+    MongoDB 之类的外部依赖在本地经常没起；用一个 0.8 秒的探测决定要不要降级，
+    比让整个服务启动失败或每次都等 3 秒超时要合理。
+    """
+    parsed = urlparse(uri)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or default_port
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 # 模块加载时自动加载 .env

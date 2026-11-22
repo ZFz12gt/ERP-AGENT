@@ -1,17 +1,15 @@
 """
 AgentLoader 单例
-持有 agent 实例、MongoDB 连接、create_config、save/get_display_messages
+持有 agent 实例、存储资源、create_config、save/get_display_messages
 """
 
 import asyncio
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Optional
 
 from ..agent.log_utils import web_logger
 from ..agent.schema import ProcurementContext
-from .web_config import get_db
 
 
 @dataclass
@@ -43,7 +41,7 @@ class AgentLoader:
         self.agent = None
         self._checkpointer = None
         self._store = None
-        self._mongo_client = None
+        self._storage = None
         self._sessions: dict[str, AgentSession] = {}
         self._resources_lock: asyncio.Lock | None = None
         self._sessions_lock: asyncio.Lock | None = None
@@ -66,27 +64,12 @@ class AgentLoader:
     def _initialize_resources_sync(self):
         """阻塞式资源初始化，调用方须放在线程池中。"""
         web_logger.info("Initializing shared Agent resources...")
-        try:
-            from langgraph.checkpoint.mongodb import MongoDBSaver
+        from .storage import build_storage
 
-            # 生产级存储：MongoDB 持久化
-            from pymongo import MongoClient
-
-            from .mongodb_store import MongoDBStore
-            from .web_config import MONGODB_DB_NAME, MONGODB_URI
-
-            mongo_client = MongoClient(MONGODB_URI)
-            self._checkpointer = MongoDBSaver(mongo_client)
-            self._mongo_client = mongo_client
-            self._store = MongoDBStore(
-                uri=MONGODB_URI,
-                db_name=MONGODB_DB_NAME,
-                collection_name="langgraph_store",
-            )
-            web_logger.info("Shared Agent resources initialized")
-        except Exception as e:
-            web_logger.error(f"Failed to initialize shared Agent resources: {e}")
-            raise
+        self._storage, self._checkpointer, self._store = build_storage()
+        web_logger.info(
+            f"Shared Agent resources initialized (storage={type(self._storage).__name__})"
+        )
 
     async def initialize(self, user_id: str | None = None, username: str = "用户"):
         """兼容旧调用：初始化共享资源，可选地预创建一个用户会话。"""
@@ -160,73 +143,43 @@ class AgentLoader:
         return str(uuid.uuid4())
 
     async def save_display_messages(self, thread_id: str, messages: list):
-        """保存前端展示消息到 MongoDB"""
-        db = get_db()
-        await db.display_messages.update_one(
-            {"thread_id": thread_id},
-            {"$set": {"messages": messages, "updated_at": datetime.now().isoformat()}},
-            upsert=True,
-        )
+        """保存前端展示消息"""
+        await self._ensure_resources()
+        await self._storage.save_display_messages(thread_id, messages)
 
     async def get_display_messages(self, thread_id: str) -> list:
         """获取前端展示消息"""
-        db = get_db()
-        doc = await db.display_messages.find_one({"thread_id": thread_id})
-        return doc.get("messages", []) if doc else []
+        await self._ensure_resources()
+        return await self._storage.get_display_messages(thread_id)
 
-    async def save_conversation(
-        self, thread_id: str, user_id: str, title: str = "新对话"
-    ):
+    async def save_conversation(self, thread_id: str, user_id: str, title: str = "新对话"):
         """保存/更新会话记录"""
-        db = get_db()
-        await db.conversations.update_one(
-            {"thread_id": thread_id},
-            {
-                "$set": {
-                    "user_id": user_id,
-                    "title": title,
-                    "updated_at": datetime.now().isoformat(),
-                },
-                "$setOnInsert": {"created_at": datetime.now().isoformat()},
-            },
-            upsert=True,
-        )
+        await self._ensure_resources()
+        await self._storage.save_conversation(thread_id, user_id, title)
 
     async def get_conversations(self, user_id: str) -> list:
         """获取用户的会话列表"""
-        db = get_db()
-        cursor = db.conversations.find({"user_id": user_id}).sort("updated_at", -1)
-        conversations = []
-        async for doc in cursor:
-            doc["_id"] = str(doc["_id"])
-            conversations.append(doc)
-        return conversations
+        await self._ensure_resources()
+        return await self._storage.get_conversations(user_id)
 
     async def get_conversation_user_id(self, thread_id: str) -> str | None:
         """查询会话归属，供 resume/state 选择正确的用户 Agent。"""
-        db = get_db()
-        doc = await db.conversations.find_one({"thread_id": thread_id}, {"user_id": 1})
-        return doc.get("user_id") if doc else None
+        await self._ensure_resources()
+        return await self._storage.get_conversation_user_id(thread_id)
 
     async def delete_conversation(self, thread_id: str):
         """删除会话"""
-        db = get_db()
-        await db.conversations.delete_one({"thread_id": thread_id})
-        await db.display_messages.delete_one({"thread_id": thread_id})
-        await db.harness_traces.delete_one({"thread_id": thread_id})
+        await self._ensure_resources()
+        await self._storage.delete_conversation(thread_id)
 
     async def save_harness_trace(self, thread_id: str, trace: list):
-        """保存 Harness 阶段流转 trace 到 MongoDB（可观测/审计）
+        """保存 Harness 阶段流转 trace（可观测/审计）
 
         记录 Planning → Executing → Review → Result 各阶段的流转时间线，
         以及评审器的结构化判定结果，支持事后审计"哪一步卡住了"。
         """
-        db = get_db()
-        await db.harness_traces.update_one(
-            {"thread_id": thread_id},
-            {"$set": {"trace": trace, "updated_at": datetime.now().isoformat()}},
-            upsert=True,
-        )
+        await self._ensure_resources()
+        await self._storage.save_harness_trace(thread_id, trace)
 
 
 # 全局单例

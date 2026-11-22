@@ -51,3 +51,6 @@ AGENTS.md
 .idea/
 .DS_Store
 Thumbs.db
+
+# ============ 本地降级存储（MongoDB 不可用时）============
+backend/.data/
