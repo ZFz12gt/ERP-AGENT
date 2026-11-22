@@ -28,7 +28,7 @@ class CustomOpenSandbox(BaseSandbox):
     自动委托给 execute()（即 docker exec）。
 
     使用方式：
-        backend = DockerSandboxBackend(container_name="erp-sandbox")
+        backend = CustomOpenSandbox(container_name="erp-sandbox")
         result = backend.execute("python -c 'print(1+1)'")
     """
 
@@ -280,28 +280,6 @@ class CustomOpenSandbox(BaseSandbox):
         resp = self.execute("env")
         return resp.output
 
-    def pip_install(self, package: str) -> str:
-        """安装 Python 包"""
-        resp = self.execute(f"pip install {package} -q", timeout=120)
-        if resp.exit_code != 0:
-            return f"pip install failed: {resp.output}"
-        return f"OK: installed {package}"
-
-    def python_exec(self, script: str) -> ExecuteResponse:
-        """执行 Python 脚本（写入临时文件再运行）"""
-        self.write_file("/tmp/_sandbox_script.py", script)
-        return self.execute("python /tmp/_sandbox_script.py", timeout=60)
-
-    def go_exec(self, code: str) -> ExecuteResponse:
-        """执行 Go 代码"""
-        self.write_file("/tmp/_sandbox_main.go", code)
-        return self.execute("cd /tmp && go run _sandbox_main.go", timeout=60)
-
-    def node_exec(self, code: str) -> ExecuteResponse:
-        """执行 Node.js 代码"""
-        self.write_file("/tmp/_sandbox_script.js", code)
-        return self.execute("node /tmp/_sandbox_script.js", timeout=60)
-
     # ============================================================
     # 生命周期
     # ============================================================
@@ -358,17 +336,6 @@ class CustomOpenSandbox(BaseSandbox):
                 results.append(FileDownloadResponse(path=path, content=None, error=str(e)))
         return results
 
-    def download_file_to_host(self, remote_path: str, local_path: str) -> str:
-        """从沙箱下载文件到宿主机指定路径"""
-        try:
-            content = self.read_file_bytes(remote_path)
-            from pathlib import Path
-            Path(local_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(local_path).write_bytes(content)
-            return f"OK: {remote_path} -> {local_path}"
-        except Exception as e:
-            return f"Download failed: {e}"
-
     def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
         """上传文件到容器（tar 流方式）"""
         results = []
@@ -389,26 +356,3 @@ class CustomOpenSandbox(BaseSandbox):
             except Exception as e:
                 results.append(FileUploadResponse(path=path, error=str(e)))
         return results
-
-    def upload_directory(self, local_dir: str, remote_dir: str) -> str:
-        """上传整个目录到沙箱（tar 打包传输）"""
-        from pathlib import Path
-        local_path = Path(local_dir)
-        if not local_path.exists():
-            return f"Error: local directory not found: {local_dir}"
-
-        tar_stream = io.BytesIO()
-        with tarfile.open(fileobj=tar_stream, mode="w:gz") as tar:
-            tar.add(str(local_path), arcname=".")
-        tar_stream.seek(0)
-
-        try:
-            self.execute(f"mkdir -p '{remote_dir}'")
-            self._container.put_archive(remote_dir, tar_stream.read())
-            return f"OK: uploaded {local_dir} -> {remote_dir}"
-        except Exception as e:
-            return f"Upload directory failed: {e}"
-
-
-# 向后兼容别名
-DockerSandboxBackend = CustomOpenSandbox

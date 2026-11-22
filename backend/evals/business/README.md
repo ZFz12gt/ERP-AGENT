@@ -52,7 +52,7 @@ summary.json 保存总体/分组通过率、nearest-rank P95、观测输入输�
 
 ## 扩展评测入口（2026-10-11）
 
-在原18条基础上另增18条，覆盖供应商关联查询、多零件金额汇总、库存充足/相等/为零和零件不存在6个分支。两批首轮累计36/36满足业务验收条件，详见 [扩展报告](results/EXPANDED_REPORT.md)。这不是一次36题统一运行，也不是36种独立业务场景。
+在原18条基础上另增18条，覆盖供应商关联查询、多零件金额汇总、库存充足/相等/为零和零件不存在6个分支。两批首轮累计36/36满足业务验收条件，详见 [扩展报告](../reports/EXPANDED_REPORT.md)。这不是一次36题统一运行，也不是36种独立业务场景。
 
 运行新增用例：`python -m evals.business.run --extended --out <新的结果目录>`。
 组件指标：`python -m evals.business.component_metrics`；合并报告：`python -m evals.business.expanded_report`。（均在 `backend/` 下执行，使用该目录的虚拟环境）

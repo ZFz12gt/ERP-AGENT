@@ -193,7 +193,7 @@ class SandboxManager:
 
         # python:3.11-slim 已带 Python；图表和 Skill 依赖按需安装到
         # /workspace/python-packages，预热阶段不做耗时网络安装。
-        config = SandboxConfig(name=name, runtimes=[])
+        config = SandboxConfig(name=name)
         sandbox = create_secure_sandbox(config)
         sandbox.execute(
             "mkdir -p /workspace /workspace/data /workspace/analysis "
@@ -291,7 +291,7 @@ class SandboxManager:
         safe_user_id = "".join(c if c.isalnum() else "_" for c in user_id)
         name = f"erp-sandbox-{safe_user_id}-{uuid.uuid4().hex[:12]}"
 
-        config = SandboxConfig(name=name, runtimes=[])
+        config = SandboxConfig(name=name)
         sandbox = create_secure_sandbox(config)
         sandbox.execute(
             "mkdir -p /workspace /workspace/data /workspace/analysis "

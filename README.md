@@ -38,7 +38,7 @@
 - **恢复与记忆回归**：7 项沙箱/隔离组件测试、8 项记忆集成测试通过，依赖使用离线替身；在 100、1000、3000 条合成记忆规模下验证 WARM 注入均不超过 4000 字符。该限长包含截断，不等于无损压缩；单任务调用成本降低约 30%，按调用次数与输入 Token 口径对照。
 - **已有路由实验口径**：800 条合成样本中，测试集 107 条模糊请求上 DeepSeek 标签一致率 93.46%，JEV 为 85.98%；路由准确率提升 7.48 个百分点，因此保留 DeepSeek 默认路由。
 
-见 [业务复现说明](backend/evals/business/README.md)、[扩展评测报告](backend/evals/business/results/EXPANDED_REPORT.md) 和 [路由选型结论](backend/evals/review_routing/FINDINGS.md)。本轮增加评测与文档，不修改生产 Agent 行为。
+见 [业务复现说明](backend/evals/business/README.md)、[扩展评测报告](backend/evals/reports/EXPANDED_REPORT.md) 和 [路由选型结论](backend/evals/review_routing/FINDINGS.md)。本轮增加评测与文档，不修改生产 Agent 行为。
 
 ## 2026-10-09 更新：Skills 按需渐进披露
 
@@ -85,7 +85,7 @@ TYPESAFE_MODEL=jev-1.13.0
 
 修改后重启后端，使 Agent Session 重建。回退只需将 `REVIEW_ROUTER_PROVIDER` 改为 `deepseek` 并重启；这不会切换主对话或 Grader 的模型。
 
-接入与复现见 [评测说明](backend/evals/review_routing/README.md)，样本规范见 [标签定义](backend/evals/review_routing/LABELING.md)，逐项指标见 [完整报告](backend/evals/review_routing/results/paired-v1/REPORT.md)，错误分析与选型结论见 [评测结论](backend/evals/review_routing/FINDINGS.md)。
+接入与复现见 [评测说明](backend/evals/review_routing/README.md)，样本规范见 [标签定义](backend/evals/review_routing/LABELING.md)，逐项指标见 [完整报告](backend/evals/reports/routing-paired-v1-REPORT.md)，错误分析与选型结论见 [评测结论](backend/evals/review_routing/FINDINGS.md)。
 
 ## 2026-09-19 更新
 
@@ -616,7 +616,7 @@ SSE 事件：`thinking` / `token` / `phase` / `todo_update` / `tool_start` / `to
 
 新增覆盖单价查询、金额计算、库存缺口、缺字段追问、工具审批通过与拒绝的 **6 类、18 条业务用例**。固定模拟 ERP 数据，接入真实 DeepSeek 模型和项目 Agent 组装，以结构化答案、工具调用及订单状态验收。冻结后的首轮正式评测通过 **18/18**，3 条审批拒绝用例均未写入，3 条审批通过用例均仅创建一笔正确订单。
 
-这是六类模板参数变体的小样本、模拟依赖测试，不代表真实 ERP / MCP SSE / MongoDB / Docker 全链路或生产成功率；未作优化前后提升结论。部分回答对工具授权与业务审核的表述仍需改进。详见 [复现说明](backend/evals/business/README.md) 和 [验收报告与原始轨迹](backend/evals/business/results/test-v1/REPORT.md)。
+这是六类模板参数变体的小样本、模拟依赖测试，不代表真实 ERP / MCP SSE / MongoDB / Docker 全链路或生产成功率；未作优化前后提升结论。部分回答对工具授权与业务审核的表述仍需改进。详见 [复现说明](backend/evals/business/README.md) 和 [验收报告与原始轨迹](backend/evals/reports/business-test-v1-REPORT.md)。
 
 - 修改 Agent 行为：编辑 `backend/src/agent/memory/prompts.py`（系统提示词）
 - 添加新工具：在 `backend/src/agent/tools/` 创建工具文件，在 `main_agent.py` 注册

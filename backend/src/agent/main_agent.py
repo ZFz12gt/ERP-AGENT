@@ -132,14 +132,6 @@ def bootstrap_sandbox(sandbox) -> None:
     agent_logger.info("Sandbox bootstrap complete: project + core Skills restored")
 
 
-def _load_skills_prompt(skills_dir: Path) -> str:
-    """
-    兼容入口：仅返回基础技能元数据，不读取正文注入提示词。
-    """
-    from .progressive_skills import SkillCatalog
-    return SkillCatalog(skills_dir).index()
-
-
 async def precompute_agent_context(
     user_id: str = "default_user",
     username: str = "用户",
@@ -350,7 +342,6 @@ def create_main_agent(
     from .middlewares.context_injection import ContextInjectionMiddleware
     from .middlewares.skills_sync import SkillsSyncMiddleware
     from .middlewares.user_skills_restore import UserSkillsRestoreMiddleware
-    from .middlewares.tools_summarization import ToolsSummarizationMiddleware
     from .middlewares.memory_update import MemoryUpdateMiddleware
     from .middlewares.memory_consolidation import MemoryConsolidationMiddleware
     from .middlewares.warm_memory import WarmMemoryMiddleware, WARM_MEMORY_SLOT
@@ -401,7 +392,6 @@ def create_main_agent(
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
         user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
-        ToolsSummarizationMiddleware(),                               # 6. 摘要监控
         MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好提取（WARM）
         MemoryConsolidationMiddleware(store=store, user_id=user_context.user_id),   # 7.5 情节归档 + 遗忘（COLD）
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
