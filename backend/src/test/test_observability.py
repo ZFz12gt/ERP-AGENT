@@ -17,6 +17,19 @@ class Client:
     def start_observation(self,**kw):
         s=Span();self.spans.append(s);self.starts.append(kw);return s
 
+
+def _langfuse_installed() -> bool:
+    try:
+        import langfuse  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+@unittest.skipUnless(
+    _langfuse_installed(),
+    "langfuse 是可选依赖（requirements-observability.txt），未安装时跳过",
+)
 class TraceTests(unittest.TestCase):
     def test_disabled(self):
         with patch.dict(os.environ,{'ERP_LANGFUSE_ENABLED':'false'}):self.assertIsNone(o.client())

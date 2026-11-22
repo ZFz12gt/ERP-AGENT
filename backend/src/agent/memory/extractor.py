@@ -9,7 +9,10 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+import yaml
 
 from .config import MemoryConfig, DEFAULT_MEMORY_CONFIG
 
@@ -53,13 +56,30 @@ _SUPPLIER_TRAILING_NOISE = "这两那的几家等了的"
 
 _SUPPLIER_TOOLS = ("supplier_query", "supplier_get", "supplier_page")
 
-# 任务类型关键词（与 harness_config.yaml 的 task_types 保持一致）
-TASK_TYPE_KEYWORDS = {
-    "analysis": ("分析", "对比", "统计", "趋势", "报表", "图表", "报告", "评估"),
-    "order": ("下单", "采购", "订单", "新增", "修改", "审批", "创建"),
-    "inventory": ("库存", "入库", "出库", "盘点", "预警"),
-    "supplier": ("供应商", "供货", "信用"),
-}
+
+# 任务类型关键词只允许一个来源：harness_config.yaml: task_types。
+# 这里以前维护了第二份硬编码拷贝（注释还写着“保持一致”），改 YAML 时会静默漂移。
+_HARNESS_CONFIG_PATH = Path(__file__).resolve().parent.parent / "harness_config.yaml"
+_TASK_KEYWORDS_CACHE: Optional[Dict[str, tuple]] = None
+
+
+def task_type_keywords() -> Dict[str, tuple]:
+    """读取任务类型关键词（缓存一次）；配置缺失时返回空表，由调用方兜底。"""
+    global _TASK_KEYWORDS_CACHE
+    if _TASK_KEYWORDS_CACHE is not None:
+        return _TASK_KEYWORDS_CACHE
+
+    table: Dict[str, tuple] = {}
+    try:
+        raw = yaml.safe_load(_HARNESS_CONFIG_PATH.read_text(encoding="utf-8")) or {}
+        for name, spec in (raw.get("task_types") or {}).items():
+            keywords = spec.get("keywords") if isinstance(spec, dict) else None
+            if keywords:
+                table[str(name)] = tuple(str(k) for k in keywords)
+    except Exception:
+        table = {}
+    _TASK_KEYWORDS_CACHE = table
+    return table
 
 
 # ---------------------------------------------------------------- 消息工具
@@ -256,7 +276,7 @@ def extract_preferences(
 # ---------------------------------------------------------------- 情节摘要
 
 def _classify(text: str) -> str:
-    for task_type, keywords in TASK_TYPE_KEYWORDS.items():
+    for task_type, keywords in task_type_keywords().items():
         if any(k in text for k in keywords):
             return task_type
     return "general"

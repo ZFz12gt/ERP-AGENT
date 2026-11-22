@@ -130,7 +130,7 @@ class SkillsSyncMiddleware(AgentMiddleware):
         current_files: dict[str, str] = {}  # rel_path → hash
         for file_path in self._skills_dir.rglob("*"):
             if file_path.is_file() and not self._should_skip(file_path):
-                rel_path = str(file_path.relative_to(self._skills_dir))
+                rel_path = file_path.relative_to(self._skills_dir).as_posix()
                 file_hash = self._compute_hash(file_path)
                 current_files[rel_path] = file_hash
 

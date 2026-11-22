@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 
 from ...agent.log_utils import web_logger
+from ...agent.observability import event, traced_config, traced_stream
 from ...agent.schema import ChatRequest, ResumeRequest
 from ...agent.harness import load_harness_config, normalize_todos, phase_labels
 from ..agent_loader import agent_loader
@@ -38,7 +39,6 @@ PHASE_LABELS = phase_labels(_HARNESS_CONFIG)
 TRACE_PHASE_TRANSITIONS = bool(
     (_HARNESS_CONFIG.get("observability") or {}).get("trace_phase_transitions", True)
 )
-from ...agent.observability import event, traced_config, traced_stream
 
 
 @traced_stream
@@ -97,7 +97,6 @@ async def stream_chat_response(
     assistant_content = ""
     tool_calls_buffer = []
     thinking_emitted = False
-    phase = "thinking"  # 当前阶段: thinking → planning → executing → reviewing → result
     last_phase = "thinking"  # 上次已发射的阶段（去重）
     last_todos_sig = None  # 上次已发射的 todo 列表签名（去重）
     last_review_sig = None
@@ -294,8 +293,7 @@ async def stream_chat_response(
                     if ev_type == "rubric_evaluation_start":
                         event("grader.start")
                         # 评审器开始 grading → 进入审查阶段
-                        if phase != "reviewing":
-                            phase = "reviewing"
+                        if last_phase != "reviewing":
                             last_phase = "reviewing"
                             yield sse_event(
                                 "phase",
@@ -393,27 +391,6 @@ async def stream_chat_response(
                             tc["result"] = tool_content[:1000]
                             tc["status"] = "done"
                             break
-
-                    # 检测 TODO 工具调用，发射任务列表更新事件
-                    if "todo" in tool_name.lower() or "task" in tool_name.lower():
-                        try:
-                            # 尝试从工具参数中提取 todo 列表
-                            todo_args = None
-                            for tc in tool_calls_buffer:
-                                if tc["name"] == tool_name and tc.get("args"):
-                                    todo_args = tc["args"]
-                                    break
-                            if todo_args:
-                                yield sse_event(
-                                    "todo_update",
-                                    {
-                                        "tool": tool_name,
-                                        "args": todo_args[:2000],
-                                        "result": tool_content[:500],
-                                    },
-                                )
-                        except Exception:
-                            pass
 
                     yield sse_event(
                         "tool_result",
