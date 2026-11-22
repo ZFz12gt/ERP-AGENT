@@ -167,8 +167,8 @@ def build_storage() -> tuple[Any, Any, Any]:
     MongoDB 连不上时：``STORAGE_ALLOW_LOCAL_FALLBACK`` 为真才降级为本地文件 +
     langgraph 内存实现；默认假，生产环境宁可启动失败，不要静默降级成单进程存储。
     """
-    from ..agent.env_utils import get_env_bool
-    from .web_config import MONGODB_URI, MONGODB_DB_NAME, get_db, mongo_available
+    from ..agent.env_utils import get_env_bool, mongo_available
+    from .web_config import MONGODB_URI, MONGODB_DB_NAME, get_db
 
     if mongo_available(MONGODB_URI):
         try:
@@ -177,7 +177,7 @@ def build_storage() -> tuple[Any, Any, Any]:
 
             from .mongodb_store import MongoDBStore
 
-            client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=3000)
+            client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=1000)
             web_logger.info("Storage backend: MongoDB")
             return (
                 MongoStorage(get_db()),
@@ -188,14 +188,19 @@ def build_storage() -> tuple[Any, Any, Any]:
                     collection_name="langgraph_store",
                 ),
             )
-        except Exception as exc:  # 依赖缺失或驱动异常，继续降级
+        except Exception as exc:
+            # 保留原始原因：认证失败、驱动缺失、索引冲突都会走到这里。
+            init_error = exc
             web_logger.warning(f"MongoDB storage init failed ({exc}), using local file")
+    else:
+        init_error = None
 
     if not get_env_bool("STORAGE_ALLOW_LOCAL_FALLBACK", False):
         raise RuntimeError(
-            f"MongoDB 不可用（{MONGODB_URI}）。生产环境不允许静默降级；"
-            "本地开发如需单进程存储，设置 STORAGE_ALLOW_LOCAL_FALLBACK=true。"
-        )
+            f"MongoDB 不可用（{MONGODB_URI}，{init_error or 'ping failed'}）。"
+            "生产环境不允许静默降级；本地开发如需单进程存储，"
+            "设置 STORAGE_ALLOW_LOCAL_FALLBACK=true。"
+        ) from init_error
 
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.store.memory import InMemoryStore
@@ -203,5 +208,6 @@ def build_storage() -> tuple[Any, Any, Any]:
     web_logger.warning(
         f"MongoDB 不可用（{MONGODB_URI}），已降级为本地存储："
         f"会话/消息落 {LOCAL_STATE_PATH}，checkpointer 与 store 仅在内存。"
+        "存储后端在启动时固定，MongoDB 恢复后需要重启才会切回。"
     )
     return LocalStorage(), InMemorySaver(), InMemoryStore()

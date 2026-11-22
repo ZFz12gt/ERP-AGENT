@@ -56,8 +56,8 @@ def get_llm(
 
 
 # ============ MongoDB 配置 ============
-MONGODB_URI = get_env("MONGODB_URI", "mongodb://localhost:27017")
-MONGODB_DB_NAME = get_env("MONGODB_DB_NAME", "erp_agent")
+MONGODB_URI = get_env("MONGODB_URI") or "mongodb://localhost:27017"
+MONGODB_DB_NAME = get_env("MONGODB_DB_NAME") or "erp_agent"
 
 # ============ MCP Server 配置 ============
 MCP_SERVER_URL = get_env("MCP_SERVER_URL", "http://localhost:9000")

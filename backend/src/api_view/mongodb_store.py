@@ -86,7 +86,7 @@ class MongoDBStore(BaseStore):
         collection_name: str = "langgraph_store",
     ):
         super().__init__()
-        self._client = MongoClient(uri, serverSelectionTimeoutMS=5000)
+        self._client = MongoClient(uri, serverSelectionTimeoutMS=1000)
         self._db = self._client[db_name]
         self._collection = self._db[collection_name]
 

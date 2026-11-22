@@ -21,7 +21,6 @@
 - 超时回收闲置沙箱（默认 30 分钟）
 """
 
-import os
 import threading
 import time
 import uuid
@@ -31,8 +30,13 @@ from typing import Optional
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from ..config import SANDBOX_IDLE_TIMEOUT_MINUTES, SANDBOX_WARM_POOL_SIZE
-from ..env_utils import tcp_reachable
+from ..config import (
+    MONGODB_DB_NAME,
+    MONGODB_URI,
+    SANDBOX_IDLE_TIMEOUT_MINUTES,
+    SANDBOX_WARM_POOL_SIZE,
+)
+from ..env_utils import get_env_bool, mongo_available
 from ..log_utils import sandbox_logger
 from ..observability import measured
 from .custom_opensandbox import CustomOpenSandbox
@@ -43,7 +47,6 @@ INSTANCE_ID = uuid.uuid4().hex[:8]
 LEASE_SECONDS = 120
 LEASE_WAIT_SECONDS = 3.0
 
-_MONGO_ENABLED: bool | None = None
 _DOCKER_ENABLED: bool | None = None
 _mongo_client: MongoClient | None = None
 _collection = None
@@ -55,18 +58,14 @@ def _lease_deadline() -> datetime:
 
 
 def _cache():
-    """sandbox_cache 集合（懒建连 + 懒建唯一索引）；Mongo 不可用返回 None。"""
+    """sandbox_cache 集合（懒建连 + 懒建唯一索引）；从未连上且探不通时返回 None。"""
     global _mongo_client, _collection, _indexes_ready
-    if not _mongo_enabled():
-        return None
+    # 已有连接池时直接用：pymongo 自己会重连，不要因为一次 ping 失败就丢掉写入。
     if _collection is None:
-        _mongo_client = MongoClient(
-            (os.getenv("MONGODB_URI") or "mongodb://localhost:27017"),
-            serverSelectionTimeoutMS=3000,
-        )
-        _collection = _mongo_client[
-            (os.getenv("MONGODB_DB_NAME") or "erp_agent")
-        ].sandbox_cache
+        if not mongo_available(MONGODB_URI):
+            return None
+        _mongo_client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=1000)
+        _collection = _mongo_client[MONGODB_DB_NAME].sandbox_cache
     if not _indexes_ready:
         try:
             # 唯一索引是租约的前提：抢不到时 upsert 会撞它，而不是插出重复文档。
@@ -101,21 +100,6 @@ def _docker_enabled() -> bool:
             )
     return _DOCKER_ENABLED
 
-
-def _mongo_enabled() -> bool:
-    """MongoDB 在本地常常没起。探测一次并缓存，避免每次认领都等 3 秒超时。"""
-    global _MONGO_ENABLED
-    if _MONGO_ENABLED is None:
-        _MONGO_ENABLED = tcp_reachable(
-            (os.getenv("MONGODB_URI") or "mongodb://localhost:27017"),
-            default_port=27017,
-        )
-        if not _MONGO_ENABLED:
-            sandbox_logger.warning(
-                "MongoDB unavailable, sandbox cache disabled (user→container "
-                "mapping stays in memory)"
-            )
-    return _MONGO_ENABLED
 
 # ============================================================
 # 沙箱状态枚举
@@ -500,6 +484,12 @@ class SandboxManager:
         """抢归属：无文档 / 租约过期 / 本来就是本实例 → 成功。"""
         cache = _cache()
         if cache is None:
+            # 没有共享存储就无法仲裁归属：降级模式（单进程）当作抢到，
+            # 否则拒绝，避免多实例同时以为自己独占同一个 /workspace。
+            if not get_env_bool("STORAGE_ALLOW_LOCAL_FALLBACK", False):
+                raise RuntimeError(
+                    "MongoDB unavailable, cannot arbitrate sandbox ownership"
+                )
             return True
         now = datetime.now()
         try:

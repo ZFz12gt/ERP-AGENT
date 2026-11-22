@@ -4,9 +4,8 @@
 """
 
 import os
-import socket
+import time
 from pathlib import Path
-from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -41,20 +40,34 @@ def get_env_bool(key: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
-def tcp_reachable(uri: str, default_port: int, timeout: float = 0.8) -> bool:
-    """探测主机端口是否能建立 TCP 连接（不跑认证）。
+_mongo_ok = False
+_mongo_ok_at = 0.0
+_MONGO_PROBE_TTL = 30.0
+_MONGO_PROBE_TIMEOUT_MS = 300
 
-    MongoDB 之类的外部依赖在本地经常没起；用一个 0.8 秒的探测决定要不要降级，
-    比让整个服务启动失败或每次都等 3 秒超时要合理。
+
+def mongo_available(uri: str) -> bool:
+    """MongoDB 是否可读写（admin ping），结果缓存 30 秒。
+
+    不用 TCP 探测判断可用性：端口能连不等于能读写（认证失败、副本集无主、
+    磁盘只读都能过 TCP）。300ms 上限按同 VPC/本机估算，跨地域部署需要调大。
+
+    ``uri`` 必传：默认值只在 agent/config.py 和 api_view/web_config.py 各维护一份。
     """
-    parsed = urlparse(uri)
-    host = parsed.hostname or "localhost"
-    port = parsed.port or default_port
+    global _mongo_ok, _mongo_ok_at
+    if time.monotonic() - _mongo_ok_at < _MONGO_PROBE_TTL:
+        return _mongo_ok
+
+    from pymongo import MongoClient
+
     try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+        with MongoClient(uri, serverSelectionTimeoutMS=_MONGO_PROBE_TIMEOUT_MS) as client:
+            client.admin.command("ping")
+        _mongo_ok = True
+    except Exception:
+        _mongo_ok = False
+    _mongo_ok_at = time.monotonic()
+    return _mongo_ok
 
 
 # 模块加载时自动加载 .env

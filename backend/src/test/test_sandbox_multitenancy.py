@@ -58,8 +58,8 @@ class LeaseTests(unittest.TestCase):
             sm,
             _collection=self.cache,
             _indexes_ready=True,
-            _MONGO_ENABLED=True,
             _DOCKER_ENABLED=True,
+            mongo_available=lambda _uri: True,
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -106,6 +106,19 @@ class LeaseTests(unittest.TestCase):
         self.manager._claim_lease("alice")
         self.manager.release_lease("alice")
         self.assertLess(self.cache.docs["alice"]["lease_until"], datetime.now())
+
+    def test_no_mongo_refuses_to_arbitrate_outside_fallback_mode(self):
+        with patch.multiple(
+            sm, _collection=None, mongo_available=lambda _uri: False
+        ), patch.dict("os.environ", {"STORAGE_ALLOW_LOCAL_FALLBACK": "false"}):
+            with self.assertRaises(RuntimeError):
+                self.manager._claim_lease("alice")
+
+    def test_no_mongo_allows_single_process_fallback_mode(self):
+        with patch.multiple(
+            sm, _collection=None, mongo_available=lambda _uri: False
+        ), patch.dict("os.environ", {"STORAGE_ALLOW_LOCAL_FALLBACK": "true"}):
+            self.assertTrue(self.manager._claim_lease("alice"))
 
 
 if __name__ == "__main__":
