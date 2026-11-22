@@ -57,8 +57,34 @@ export interface SSETodoUpdateEvent {
 
 export interface SSEPhaseEvent {
   type: "phase";
-  phase: "thinking" | "planning" | "executing" | "reviewing" | "done";
+  // 后端终态发 "result"；"done" 保留用于兼容旧数据/前端本地终态
+  phase: "thinking" | "planning" | "executing" | "reviewing" | "result" | "done";
   label: string;
+}
+
+// 评审器（RubricMiddleware grader）的结构化判定
+export type ReviewVerdict =
+  | "satisfied"
+  | "needs_revision"
+  | "failed"
+  | "max_iterations_reached"
+  | "grader_error";
+
+export interface ReviewOutcome {
+  verdict: ReviewVerdict;
+  explanation: string;
+  /** 逐条评审标准判定（后端为 list[dict]，结构不固定） */
+  criteria: Record<string, unknown>[];
+  iteration: number;
+}
+
+export interface SSEReviewResultEvent extends ReviewOutcome {
+  type: "review_result";
+}
+
+export interface SSEErrorEvent {
+  type: "error";
+  message: string;
 }
 
 export type SSEEvent =
@@ -71,7 +97,9 @@ export type SSEEvent =
   | SSEDoneEvent
   | SSEThinkingEvent
   | SSETodoUpdateEvent
-  | SSEPhaseEvent;
+  | SSEPhaseEvent
+  | SSEReviewResultEvent
+  | SSEErrorEvent;
 
 // ===== 中断数据 =====
 export interface InterruptData {
@@ -82,8 +110,16 @@ export interface InterruptData {
   message?: string;
   // hitl_approval
   order_data?: Record<string, unknown>;
+  // action_requests 拍平后的列表（后端 chat.py 提供）；多工具审批时用它渲染
+  approvals?: ApprovalRequest[];
   tool_name?: string;
   tool_args?: Record<string, unknown>;
+}
+
+// 单个待审批的工具调用（由后端 action_requests 拍平而来）
+export interface ApprovalRequest {
+  tool_name: string;
+  args: Record<string, unknown>;
 }
 
 // ===== 消息类型 =====
@@ -108,6 +144,7 @@ export interface ChatMessage {
 export interface TodoItem {
   id: string;
   content: string;
+  // 后端已归一为 complete（见 useChat.toTodoStatus）
   status: "pending" | "in_progress" | "complete" | "cancelled";
 }
 

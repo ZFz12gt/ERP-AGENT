@@ -2,14 +2,27 @@
 
 import { useState, useCallback, useRef } from "react";
 import { v4 as uuidv4 } from "uuid";
-import { ChatMessage, ToolCallInfo, SSEEvent, InterruptData, TodoItem } from "@/lib/types";
+import { ChatMessage, ToolCallInfo, SSEEvent, InterruptData, TodoItem, ReviewOutcome } from "@/lib/types";
 import { streamChat, resumeChat } from "@/lib/api";
 import { useSSE } from "./useSSE";
 
 const USER_ID = "user-001";
 const USERNAME = "采购管理员";
 
-export type HarnessPhase = "idle" | "thinking" | "planning" | "executing" | "reviewing" | "done";
+// 后端框架写 completed，前端词表只有 complete：在入口归一一次。
+const toTodoStatus = (status: unknown): TodoItem["status"] =>
+  status === "completed"
+    ? "complete"
+    : ((status as TodoItem["status"]) || "pending");
+
+export type HarnessPhase =
+  | "idle"
+  | "thinking"
+  | "planning"
+  | "executing"
+  | "reviewing"
+  | "result"
+  | "done";
 
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -23,6 +36,7 @@ export function useChat() {
   const [todoVisible, setTodoVisible] = useState(false);
   const [phase, setPhase] = useState<HarnessPhase>("idle");
   const [phaseLabel, setPhaseLabel] = useState("");
+  const [reviewResult, setReviewResult] = useState<ReviewOutcome | null>(null);
   const [pendingQueue, setPendingQueue] = useState<string[]>([]);
 
   const assistantMsgRef = useRef<string>("");
@@ -119,8 +133,29 @@ export function useChat() {
           break;
 
         case "phase":
-          setPhase(event.phase as HarnessPhase);
+          setPhase(event.phase);
           setPhaseLabel(event.label);
+          break;
+
+        case "review_result":
+          // 评审器结构化判定：存 state，用于助手消息下方的评审徽章
+          setReviewResult({
+            verdict: event.verdict,
+            explanation: event.explanation ?? "",
+            criteria: event.criteria ?? [],
+            iteration: event.iteration ?? 0,
+          });
+          break;
+
+        case "error":
+          // 后端异常：保证用户能看到错误，作为助手消息内容展示
+          setError(event.message);
+          setStreaming(false);
+          setThinking(false);
+          assistantMsgRef.current = assistantMsgRef.current
+            ? `${assistantMsgRef.current}\n\n> ⚠️ ${event.message}`
+            : `⚠️ ${event.message}`;
+          updateAssistantMessage();
           break;
 
         case "todo_update": {
@@ -129,7 +164,7 @@ export function useChat() {
             const items: TodoItem[] = event.todos.map((t) => ({
               id: t.id || `todo-${Math.random().toString(36).slice(2)}`,
               content: t.content || "",
-              status: (t.status as TodoItem["status"]) || "pending",
+              status: toTodoStatus(t.status),
             }));
             setTodoItems(items);
             setTodoVisible(true);
@@ -148,7 +183,7 @@ export function useChat() {
                 const items: TodoItem[] = args.todos.map((t: Record<string, unknown>, i: number) => ({
                   id: (t.id as string) || `todo-${i}`,
                   content: (t.content as string) || "",
-                  status: (t.status as TodoItem["status"]) || "pending",
+                  status: toTodoStatus(t.status),
                 }));
                 setTodoItems(items);
                 setTodoVisible(true);
@@ -208,6 +243,7 @@ export function useChat() {
       setTodoVisible(false);
       setPhase("idle");
       setPhaseLabel("");
+      setReviewResult(null);
       resetAssistantState();
 
       const userMsg: ChatMessage = {
@@ -278,6 +314,7 @@ export function useChat() {
     setInterruptData(null);
     setError(null);
     setThreadId(uuidv4());
+    setReviewResult(null);
     setPendingQueue([]);
     pendingQueueRef.current = [];
     resetAssistantState();
@@ -292,6 +329,7 @@ export function useChat() {
       setInterrupted(false);
       setInterruptData(null);
       setError(null);
+      setReviewResult(null);
       resetAssistantState();
     },
     [abort, resetAssistantState]
@@ -310,6 +348,7 @@ export function useChat() {
     pendingQueue,
     phase,
     phaseLabel,
+    reviewResult,
     sendMessage,
     resumeWith,
     newChat,

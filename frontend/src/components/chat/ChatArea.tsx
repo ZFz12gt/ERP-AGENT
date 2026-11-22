@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChatMessage, InterruptData, TodoItem } from "@/lib/types";
+import { ChatMessage, InterruptData, TodoItem, ReviewOutcome } from "@/lib/types";
 import MessageList from "./MessageList";
 import WelcomeScreen from "./WelcomeScreen";
 import InputBar from "./InputBar";
@@ -22,6 +22,7 @@ interface Props {
   pendingQueue: string[];
   phase: string;
   phaseLabel: string;
+  reviewResult: ReviewOutcome | null;
   onSend: (msg: string) => void;
   onSupplement: (text: string) => void;
   onApprove: () => void;
@@ -39,6 +40,7 @@ export default function ChatArea({
   pendingQueue,
   phase,
   phaseLabel,
+  reviewResult,
   onSend,
   onSupplement,
   onApprove,
@@ -63,7 +65,11 @@ export default function ChatArea({
       <TodoListPanel items={todoItems} visible={todoVisible} />
 
       {/* Harness 阶段指示器 */}
-      <HarnessPhaseBar phase={phase} phaseLabel={phaseLabel} visible={streaming || phase === "done"} />
+      <HarnessPhaseBar
+        phase={phase}
+        phaseLabel={phaseLabel}
+        visible={streaming || phase === "result" || phase === "done"}
+      />
 
       {/* 消息区域 / 欢迎页 */}
       {hasMessages ? (
@@ -74,6 +80,25 @@ export default function ChatArea({
         />
       ) : (
         <WelcomeScreen onPromptClick={onSend} />
+      )}
+
+      {/* 评审结果徽章（助手消息下方） */}
+      {reviewResult && (
+        <div className="px-6 pb-2 -mt-2">
+          <div
+            className={`inline-flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs ${
+              reviewResult.verdict === "satisfied"
+                ? "bg-green-50 border-green-200 text-green-700"
+                : "bg-amber-50 border-amber-200 text-amber-700"
+            }`}
+          >
+            <span className="whitespace-pre-wrap">
+              {reviewResult.verdict === "satisfied"
+                ? "✅ 已通过评审"
+                : `⚠️ 未通过：${reviewResult.explanation || reviewResult.verdict}`}
+            </span>
+          </div>
+        </div>
       )}
 
       {/* 深度思考动画 */}

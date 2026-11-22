@@ -184,6 +184,21 @@ async def precompute_agent_context(
     )
 
 
+def _build_review_grader_llm(review_cfg: dict | None):
+    """构造 grader 模型，允许 ``harness_config.yaml: review.model`` 覆盖模型名。
+
+    项目只接了 DeepSeek，所以接受裸模型名或 ``deepseek:<name>``，取冒号后的
+    名字；空值回退默认模型。写错的模型名会在评分时报错，日志里有记录。
+    """
+    review_cfg = review_cfg if isinstance(review_cfg, dict) else {}
+    raw = str(review_cfg.get("model") or "").strip()
+    model_name = raw.split(":", 1)[-1].strip()
+    if not model_name:
+        return get_llm(thinking=False)
+    agent_logger.info(f"Grader model overridden by config: {model_name}")
+    return get_llm(thinking=False, model=model_name)
+
+
 def create_main_agent(
     user_context: Optional[ProcurementContext] = None,
     checkpointer=None,
@@ -214,8 +229,19 @@ def create_main_agent(
     agent_logger.info(f"Creating main agent for user: {user_context.user_id}")
 
     # ===== 1. LLM =====
+    # Harness DSL 先加载：下面 grading LLM 与中间件栈都依赖它。
+    # （此前在中间件组装前才加载，导致 review.model / review.max_iterations
+    #   无法影响 grader 构造。）
+    from .harness import HarnessPhaseMiddleware, load_harness_config
+    from .middlewares.review_gate import ReviewExecutionGate, SafeRubricMiddleware
+
+    _harness_config = load_harness_config()
+    _review_cfg = _harness_config.get("review", {}) if isinstance(_harness_config, dict) else {}
+    _review_cfg = _review_cfg if isinstance(_review_cfg, dict) else {}
+    _review_max_iterations = _review_cfg.get("max_iterations", 3)
+
     llm = get_llm()
-    grader_llm = get_llm(thinking=False)
+    grader_llm = _build_review_grader_llm(_review_cfg)
 
     # ===== 2. Backend - Manager + Stable Proxy + CompositeBackend =====
     # Manager 负责用户级领取/恢复/重建；Proxy 保持 Agent 已持有的后端引用稳定。
@@ -296,8 +322,23 @@ def create_main_agent(
     )
 
     # ===== 4. 加载子Agent配置 =====
-    from .subagents.loader import load_subagent_configs, resolve_subagent_tools, get_delegation_context_prompt
+    from .subagents.loader import (
+        get_delegation_context_prompt,
+        interrupt_coverage_gaps,
+        load_subagent_configs,
+        resolve_subagent_tools,
+    )
     subagent_configs = load_subagent_configs()
+
+    # 审批覆盖审计：YAML 声明了需要人工审批、但主Agent 没拦截的工具。
+    # 这种漂移不会报错，只会静默绕过审批，所以必须在启动时吐出来。
+    _gaps = interrupt_coverage_gaps(subagent_configs, INTERRUPT_ON_TOOLS)
+    if _gaps:
+        agent_logger.error(
+            f"HITL coverage gap: {_gaps} 在子Agent YAML 中声明需要审批，"
+            f"但未包含在 INTERRUPT_ON_TOOLS 中；主Agent 调用它们时将绕过人工审批"
+        )
+
     subagents = resolve_subagent_tools(subagent_configs, all_tools)
     attach_to_subagents(subagents, skill_catalog, skill_read_tools)
     # 生成委派上下文协议（注入主 Agent 提示词）
@@ -315,14 +356,9 @@ def create_main_agent(
     from .middlewares.warm_memory import WarmMemoryMiddleware, WARM_MEMORY_SLOT
     from .middlewares.sandbox_breaker import SandboxCircuitBreakerMiddleware
     # Harness 阶段状态机 + 评审器（真 Harness 架构核心）
-    from .harness import HarnessPhaseMiddleware, load_harness_config
-    from .middlewares.review_gate import ReviewExecutionGate, SafeRubricMiddleware
-
-    # 读取 Harness DSL 配置中的评审迭代上限
-    _harness_config = load_harness_config()
-    _review_cfg = _harness_config.get("review", {}) if isinstance(_harness_config, dict) else {}
-    _review_max_iterations = _review_cfg.get("max_iterations", 3)
+    # 配置与 grading LLM 已在函数开头加载，这里只补齐路由模型。
     from .jev_router import build_review_router
+
     router_llm = build_review_router(_review_cfg)
 
     # 注意：create_deep_agent 内部已自动添加：

@@ -20,6 +20,7 @@ from langgraph.types import Command
 
 from ...agent.log_utils import web_logger
 from ...agent.schema import ChatRequest, ResumeRequest
+from ...agent.harness import load_harness_config, normalize_todos, phase_labels
 from ..agent_loader import agent_loader
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -30,16 +31,13 @@ def sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-# Harness 阶段 → 前端展示文案
-PHASE_LABELS = {
-    "planning": "📝 规划中",
-    "executing": "⚙️ 执行中",
-    "reviewing": "🔍 审查中",
-    "result": "📊 已完成",
-    "thinking": "💭 思考中",
-}
-
-
+# Harness DSL 在启动时加载一次：phases 的 label 与 observability 开关都来自这里。
+# 此前 PHASE_LABELS 是硬编码的第二份词表，导致「改 YAML 改流程」实际不成立。
+_HARNESS_CONFIG = load_harness_config()
+PHASE_LABELS = phase_labels(_HARNESS_CONFIG)
+TRACE_PHASE_TRANSITIONS = bool(
+    (_HARNESS_CONFIG.get("observability") or {}).get("trace_phase_transitions", True)
+)
 from ...agent.observability import event, traced_config, traced_stream
 
 
@@ -177,27 +175,21 @@ async def stream_chat_response(
                     # --- 结构化 todo 列表（来自 TodoListMiddleware 的 write_todos 状态）---
                     todos = chunk.get("todos")
                     if todos is not None:
+                        # 先归一再算签名：否则同一个列表在 completed/complete
+                        # 之间漂移会被判成「变更」而重复推送。
+                        plan_items = normalize_todos(todos)
                         todos_sig = json.dumps(
-                            todos, ensure_ascii=False, sort_keys=True
+                            plan_items, ensure_ascii=False, sort_keys=True
                         )
-                        if todos_sig != last_todos_sig:
+                        if plan_items and todos_sig != last_todos_sig:
                             last_todos_sig = todos_sig
-                            plan_items = [
+                            yield sse_event(
+                                "todo_update",
                                 {
-                                    "id": f"todo-{i}",
-                                    "content": t.get("content", ""),
-                                    "status": t.get("status", "pending"),
-                                }
-                                for i, t in enumerate(todos)
-                            ]
-                            if plan_items:
-                                yield sse_event(
-                                    "todo_update",
-                                    {
-                                        "phase": "planning",
-                                        "todos": plan_items,
-                                    },
-                                )
+                                    "phase": "planning",
+                                    "todos": plan_items,
+                                },
+                            )
 
                     # --- 中断检测 ---
                     # LangGraph emits __interrupt__; retain the legacy state key.
@@ -228,19 +220,29 @@ async def stream_chat_response(
                                         },
                                     )
                                 elif "action_requests" in interrupt_value:
+                                    # action_requests 的形状是 [{name, args}] 列表。
+                                    # 直接当 order_data 发给前端，会被 Object.entries
+                                    # 渲染成 "0"/"1" 键（字段名丢失）。这里拍平成
+                                    # approvals，并把首个请求的 args 作为兼容的
+                                    # order_data 发出去。
+                                    action_requests = interrupt_value.get("action_requests") or []
+                                    approvals = [
+                                        {
+                                            "tool_name": str(req.get("name", "")),
+                                            "args": req.get("args") or {},
+                                        }
+                                        for req in action_requests
+                                        if isinstance(req, dict)
+                                    ]
                                     yield sse_event(
                                         "interrupt",
                                         {
                                             "interrupt_type": "hitl_approval",
-                                            "tool_name": interrupt_value.get(
-                                                "tool_name", ""
-                                            ),
-                                            "tool_args": interrupt_value.get(
-                                                "action_requests", {}
-                                            ),
-                                            "order_data": interrupt_value.get(
-                                                "action_requests", {}
-                                            ),
+                                            "tool_name": interrupt_value.get("tool_name", "")
+                                            or (approvals[0]["tool_name"] if approvals else ""),
+                                            "tool_args": action_requests,
+                                            "order_data": approvals[0]["args"] if approvals else {},
+                                            "approvals": approvals,
                                         },
                                     )
                                 else:
@@ -275,7 +277,10 @@ async def stream_chat_response(
                         await agent_loader.save_display_messages(
                             thread_id, display_messages
                         )
-                        await agent_loader.save_harness_trace(thread_id, harness_trace)
+                        if TRACE_PHASE_TRANSITIONS:
+                            await agent_loader.save_harness_trace(
+                                thread_id, harness_trace
+                            )
                         yield sse_event(
                             "done", {"thread_id": thread_id, "interrupted": True}
                         )
@@ -293,7 +298,8 @@ async def stream_chat_response(
                             phase = "reviewing"
                             last_phase = "reviewing"
                             yield sse_event(
-                                "phase", {"phase": "reviewing", "label": "🔍 审查中"}
+                                "phase",
+                                {"phase": "reviewing", "label": PHASE_LABELS["reviewing"]},
                             )
                     elif ev_type == "rubric_evaluation_end":
                         event(
@@ -455,7 +461,9 @@ async def stream_chat_response(
             )
 
         await agent_loader.save_display_messages(thread_id, display_messages)
-        await agent_loader.save_harness_trace(thread_id, harness_trace)
+        # observability.trace_phase_transitions 的唯一消费者。
+        if TRACE_PHASE_TRANSITIONS:
+            await agent_loader.save_harness_trace(thread_id, harness_trace)
 
         # 自动生成会话标题（首条消息前20字）
         if message:

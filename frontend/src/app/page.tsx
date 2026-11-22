@@ -62,13 +62,22 @@ export default function Home() {
     [chat]
   );
 
+  // 审批中间件要求「一个待执行动作一个决定」，中断里有几个就发几个。
+  const approvalDecisions = useCallback(
+    (type: "approve" | "reject") => {
+      const count = chat.interruptData?.approvals?.length || 1;
+      return { decisions: Array.from({ length: count }, () => ({ type })) };
+    },
+    [chat.interruptData]
+  );
+
   const handleApprove = useCallback(() => {
-    chat.resumeWith({ decisions: [{ type: "approve" }] });
-  }, [chat]);
+    chat.resumeWith(approvalDecisions("approve"));
+  }, [chat, approvalDecisions]);
 
   const handleReject = useCallback(() => {
-    chat.resumeWith({ decisions: [{ type: "reject" }] });
-  }, [chat]);
+    chat.resumeWith(approvalDecisions("reject"));
+  }, [chat, approvalDecisions]);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -92,6 +101,7 @@ export default function Home() {
         pendingQueue={chat.pendingQueue}
         phase={chat.phase}
         phaseLabel={chat.phaseLabel}
+        reviewResult={chat.reviewResult}
         onSend={chat.sendMessage}
         onSupplement={handleSupplement}
         onApprove={handleApprove}

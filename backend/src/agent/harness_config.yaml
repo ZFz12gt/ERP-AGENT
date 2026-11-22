@@ -2,9 +2,20 @@
 # Harness 工作流声明式配置（DSL）
 # 将 Planning → Executing → Review → Result 四阶段与评审标准
 # 从 prompts.py 中抽离，实现"改流程不改代码"。
+#
+# 注意：本文件的字段必须有真实消费者，否则就是负债（会误导维护者）。
+# 当前消费者清单：
+#   phases       → agent/harness.py: phase_labels() → api/chat.py: PHASE_LABELS
+#   review       → agent/review_policy.py（mode/strategy/超时/阈值）
+#                  agent/main_agent.py（max_iterations / model）
+#   task_types   → agent/harness.py: detect_task_type()
+#   rubrics      → agent/review_policy.py: compose_rubric()
+#   observability→ api/chat.py: TRACE_PHASE_TRANSITIONS
+# 结构非法时 load_harness_config 会记 ERROR 并降级，不会静默生效。
 # ============================================================
 
 # 阶段定义（顺序即流转顺序，label 用于前端展示）
+# 必须恰好是 planning → executing → reviewing → result，乱序/缺失会在启动时报错。
 phases:
   - name: planning
     label: "📝 规划中"
@@ -23,7 +34,7 @@ review:
   jev_min_confidence: 0.0     # 首版不额外调整置信阈值；只能在开发集调优，不在测试集调参
   router_timeout_seconds: 8  # 路由超时保守审查；独立调用最多一次，不自动重试
   max_iterations: 3          # 单次 rubric 最多评审迭代次数
-  model: null                # 使用主 LLM；可覆盖为 provider:model
+  model: null                # null=沿用主 LLM；可写 deepseek-<name> 或 deepseek:<name>
   min_length: 50             # auto 模式下无触发关键词时，超过此长度视为复杂请求
 
 # 任务类型识别关键词（用于自动选择 rubric）

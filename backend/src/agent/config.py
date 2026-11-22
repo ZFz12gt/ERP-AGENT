@@ -22,14 +22,19 @@ def get_llm(
     timeout: float | None = None,
     max_retries: int = 2,
     max_tokens: int = LLM_MAX_TOKENS,
+    model: str | None = None,
 ) -> ChatDeepSeek:
     """获取 DeepSeek 模型实例。
 
     主 Agent 使用思考模式；需要强制结构化输出的内部评审器使用
     非思考模式，避免 DeepSeek 拒绝 ``tool_choice`` 参数。
+
+    Args:
+        model: 覆盖默认模型名（来自 ``harness_config.yaml: review.model``）。
+            只支持 DeepSeek 模型名；空值用 ``LLM_MODEL``。
     """
     common_kwargs = {
-        "model": LLM_MODEL,
+        "model": model or LLM_MODEL,
         "base_url": LLM_BASE_URL,
         "api_key": LLM_API_KEY,
         "max_tokens": max_tokens,
@@ -97,4 +102,8 @@ SUMMARIZATION_THRESHOLD = 0.85  # 85% 上下文窗口时触发摘要
 INTERRUPT_ON_TOOLS = {
     "order_create": {"allowed_decisions": ["approve", "reject"]},
     "order_update": {"allowed_decisions": ["approve", "reject"]},
+    # 状态变更不可逆（例如已发货 → 已完成），必须人工确认。
+    # 子Agent YAML 早已声明该工具需要审批，但主Agent 之前没拦截，
+    # 主Agent 直接调用时等同绕过审批（见 loader.interrupt_coverage_gaps 的审计）。
+    "order_update_status": {"allowed_decisions": ["approve", "reject"]},
 }

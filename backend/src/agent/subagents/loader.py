@@ -263,6 +263,29 @@ def resolve_subagent_tools(configs: list[dict], all_tools: list[BaseTool]) -> li
     return subagents
 
 
+def interrupt_coverage_gaps(
+    configs: list[dict], interrupt_on: dict | None
+) -> list[str]:
+    """列出「子Agent YAML 声明需要审批、但主Agent 未拦截」的工具。
+
+    主Agent 的 ``interrupt_on`` 是硬编码的（``config.INTERRUPT_ON_TOOLS``），
+    子Agent 的来自各自 YAML。两份来源必然漂移：YAML 里新增了一个写工具、
+    主Agent 没跟上，主Agent 直接调用它时就会**绕过人工审批**。
+
+    这个函数把「静默漂移」变成启动时可观测的告警，并在测试里作为硬门禁。
+
+    Returns:
+        未覆盖的工具名（排序后）。空列表表示一致。
+    """
+    covered = set(interrupt_on or {})
+    declared: set[str] = set()
+    for config in configs or []:
+        raw = config.get("interrupt_on") or {}
+        if isinstance(raw, dict):
+            declared.update(str(name) for name in raw)
+    return sorted(declared - covered)
+
+
 def get_delegation_context_prompt(configs: list[dict]) -> str:
     """生成主Agent的委派上下文提示词片段
     

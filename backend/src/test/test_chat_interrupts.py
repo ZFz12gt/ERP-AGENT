@@ -27,8 +27,24 @@ class ChatInterruptTests(unittest.IsolatedAsyncioTestCase):
     async def test_modern_approval_interrupt(self):
         actions=[{'name':'order_create','args':{'order_data':'{}'}}]
         events=await self.run_stream('__interrupt__',{'action_requests':actions})
-        self.assertEqual([v for k,v in events if k=='interrupt'][0]['order_data'],actions)
+        payload=[v for k,v in events if k=='interrupt'][0]
+        # 契约：action_requests 是列表，必须拍平成 approvals；order_data 取首个
+        # 请求的 args，供老渲染路径兼容。直接把列表当 order_data 会让前端
+        # Object.entries 渲染出 "0"/"1" 键而不是字段名。
+        self.assertEqual(payload['approvals'],[{'tool_name':'order_create','args':{'order_data':'{}'}}])
+        self.assertEqual(payload['order_data'],{'order_data':'{}'})
+        self.assertEqual(payload['tool_name'],'order_create')
         self.assertTrue(events[-1][1]['interrupted'])
+
+    async def test_multi_action_approval_keeps_each_tool(self):
+        actions=[
+            {'name':'order_create','args':{'partId':'P-1'}},
+            {'name':'order_update_status','args':{'status':'done'}},
+        ]
+        events=await self.run_stream('__interrupt__',{'action_requests':actions})
+        payload=[v for k,v in events if k=='interrupt'][0]
+        self.assertEqual([a['tool_name'] for a in payload['approvals']],
+                         ['order_create','order_update_status'])
 
     async def test_legacy_interrupt(self):
         events=await self.run_stream('interrupts',{'action_requests':[]})

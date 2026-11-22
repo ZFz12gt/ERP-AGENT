@@ -18,6 +18,9 @@ const PHASES = [
 
 const PHASE_ORDER = ["thinking", "planning", "executing", "reviewing", "done"];
 
+// 后端终态发 "result"，旧数据/本地终态为 "done"，两者都视为「已完成」
+const TERMINAL_PHASES = ["result", "done"];
+
 /**
  * Harness 工作流阶段指示器
  * 展示: 思考 → 规划 → 执行 → 审查 → 完成
@@ -25,15 +28,16 @@ const PHASE_ORDER = ["thinking", "planning", "executing", "reviewing", "done"];
 export default function HarnessPhaseBar({ phase, phaseLabel, visible }: Props) {
   if (!visible || phase === "idle") return null;
 
-  const currentIdx = PHASE_ORDER.indexOf(phase);
+  const isTerminal = TERMINAL_PHASES.includes(phase);
+  const currentIdx = PHASE_ORDER.indexOf(isTerminal ? "done" : phase);
 
   return (
     <div className="px-6 py-2 bg-white/90 backdrop-blur-sm border-b border-gray-100 animate-fade-in">
       <div className="flex items-center gap-1 max-w-lg mx-auto">
         {PHASES.map((p, idx) => {
           const Icon = p.icon;
-          const isPast = idx < currentIdx;
-          const isCurrent = idx === currentIdx;
+          const isCurrent = idx === currentIdx && !isTerminal;
+          const isPast = idx < currentIdx || (idx === currentIdx && isTerminal);
 
           return (
             <div key={p.key} className="flex items-center">

@@ -189,6 +189,10 @@ class MemoryKeeper:
                 source=source or {},
                 confidence=confidence,
                 evidence=evidence,
+                # 默认 None（不过期，靠「被取代」失效）；设置
+                # MEMORY_SEMANTIC_TTL_DAYS 后才限制寿命。此前该配置无消费者，
+                # 用户设了也不会生效。
+                ttl_days=self.config.semantic_ttl_days,
             )
             current.invalidate(by=replacement.id)
             self.put(current)
@@ -203,6 +207,7 @@ class MemoryKeeper:
                 source=source or {},
                 confidence=confidence,
                 evidence=evidence,
+                ttl_days=self.config.semantic_ttl_days,
             )
         return self.put(replacement)
 

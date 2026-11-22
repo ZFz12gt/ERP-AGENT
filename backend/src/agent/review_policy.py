@@ -5,7 +5,8 @@ import asyncio
 import json
 import re
 import uuid
-from typing import Literal
+from collections import Counter
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ConfigDict
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -63,6 +64,41 @@ def compose_rubric(route, config):
     template = config.get("rubrics", {}).get(route.task_type, "")
     checks = "\n".join(CHECKS[key] for key in dict.fromkeys(route.checks))
     return BASELINE + "\n仅在本轮任务适用时检查：\n" + template + "\n" + checks
+
+
+# ---------------------------------------------------------------------------
+# 路由来源统计：把「规则优先省了多少次模型调用」变成可汇报的数字。
+#
+# 这是一个进程内的近似计数（未加锁），定位是运行指标而非计费依据：
+# 高频并发下可能丢几个增量，不影响比例判断。
+# ---------------------------------------------------------------------------
+_ROUTE_STATS: Counter[str] = Counter()
+
+
+def route_stats() -> dict[str, Any]:
+    """返回路由来源分布。
+
+    ``source`` 取值：
+    - ``rule``     本地规则直接判定（不调模型）
+    - ``model``    规则拿不准，调用了一次路由模型
+    - ``fallback`` 路由模型异常/超时/输出非法，保守降级为 review
+    - ``explicit`` 调用方直接给了 rubric
+
+    ``rule_hit_rate`` 是「没花模型调用就判完」的比例，是汇报成本时最有用的数。
+    """
+    total = sum(_ROUTE_STATS.values())
+    breakdown = {key: _ROUTE_STATS[key] for key in sorted(_ROUTE_STATS)}
+    return {
+        "total": total,
+        "breakdown": breakdown,
+        "rule_hit_rate": round(_ROUTE_STATS["rule"] / total, 4) if total else 0.0,
+        "model_calls": _ROUTE_STATS["model"] + _ROUTE_STATS["fallback"],
+    }
+
+
+def reset_route_stats() -> None:
+    """清空统计（测试用）。"""
+    _ROUTE_STATS.clear()
 
 
 class ReviewPolicy:
@@ -123,6 +159,7 @@ class ReviewPolicy:
                   **reset_grading(rubric)}
         if not explicit and (rubric or state.get("rubric") or state.get("_harness_rubric_source")):
             update.update(rubric=rubric, _harness_rubric_source="auto" if rubric else "")
+        _ROUTE_STATS[source] += 1
         agent_logger.info(f"Review route: {decision['decision']} ({source})")
         return update
 
