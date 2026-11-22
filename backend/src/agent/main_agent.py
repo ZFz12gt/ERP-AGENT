@@ -2,12 +2,8 @@
 主入口：create_main_agent() + precompute_agent_context()
 DeepAgent 核心组装 — 严格遵循 Harness Engineering 架构
 """
-import io
-import tarfile
-import fnmatch
 from typing import Optional
 from pathlib import Path
-
 from deepagents import create_deep_agent, RubricMiddleware
 from deepagents.backends import CompositeBackend, StoreBackend, LocalShellBackend
 from langchain.agents.middleware import (
@@ -33,81 +29,16 @@ SKILLS_DIR = PROJECT_ROOT / "src" / "skills"
 MEMORY_DIR = Path(__file__).parent / "memory"
 
 
-def _upload_project_to_sandbox(sandbox) -> bool:
-    """
-    将项目文件上传到沙箱 /workspace/src/ 目录，搭建 1:1 开发环境。
-    跳过 node_modules / .git / __pycache__ / .next 等无关目录。
-    """
-    skip_patterns = [
-        ".git", "__pycache__", "node_modules", ".next", ".venv",
-        ".env", ".env.*", "*.pem", "*.key",
-        ".eggs", "*.pyc", "*.pyo", ".DS_Store", ".docker",
-        "*.png", "*.jpg", "*.jpeg", "*.gif",  # 生成物不传
-    ]
-
-    def _should_skip(rel_path: str) -> bool:
-        for pattern in skip_patterns:
-            if fnmatch.fnmatch(rel_path, pattern):
-                return True
-            parts = rel_path.replace("\\", "/").split("/")
-            for part in parts:
-                if fnmatch.fnmatch(part, pattern):
-                    return True
-        return False
-
-    remote_dir = "/workspace/src"
-    try:
-        sandbox.execute(f"mkdir -p '{remote_dir}'")
-
-        tar_stream = io.BytesIO()
-        with tarfile.open(fileobj=tar_stream, mode="w:gz") as tar:
-            for file_path in sorted(PROJECT_ROOT.rglob("*")):
-                if not file_path.is_file():
-                    continue
-                rel = str(file_path.relative_to(PROJECT_ROOT)).replace("\\", "/")
-                if _should_skip(rel):
-                    continue
-                tar.add(str(file_path), arcname=rel)
-
-        tar_stream.seek(0)
-        data = tar_stream.read()
-
-        # 仅使用 BaseSandbox 的公开协议上传；这样 SandboxBackendProxy 热替换
-        # 底层容器后，项目上传仍能工作，且不会依赖 Docker 私有 _container。
-        archive_path = "/tmp/erp-agent-project.tar.gz"
-        responses = sandbox.upload_files([(archive_path, data)])
-        errors = [getattr(item, "error", None) for item in responses]
-        if not responses or any(errors):
-            raise RuntimeError(f"archive upload failed: {errors or 'no response'}")
-
-        unpack = sandbox.execute(
-            f"tar -xzf '{archive_path}' -C '{remote_dir}' && rm -f '{archive_path}'"
-        )
-        if unpack.exit_code != 0:
-            raise RuntimeError(f"archive extraction failed: {unpack.output}")
-
-        # 获取文件数量和总大小
-        count_result = sandbox.execute(
-            f"find {remote_dir} -type f 2>/dev/null | wc -l"
-        )
-        size_result = sandbox.execute(
-            f"du -sh {remote_dir} 2>/dev/null | cut -f1"
-        )
-        file_count = count_result.output.strip() if count_result.exit_code == 0 else "?"
-        total_size = size_result.output.strip() if size_result.exit_code == 0 else "?"
-
-        agent_logger.info(
-            f"Project uploaded to sandbox: {remote_dir} "
-            f"({file_count} files, {total_size})"
-        )
-        return True
-    except Exception as e:
-        agent_logger.warning(f"Project upload to sandbox failed (non-fatal): {e}")
-        return False
-
-
 def bootstrap_sandbox(sandbox) -> None:
-    """填充一个新领取或重建后的沙箱，使其可立即继续 Agent 工作。
+    """准备新领取/重建后沙箱的目录结构。
+
+    这里**不上传项目源码**：容器里真正被用到的只有 ``/skills`` 下的技能文件
+    和 ``/workspace`` 的工作目录；技能内容由 ``SkillsSyncMiddleware`` 在首次
+    请求时增量上传（14 个文件 / 48KB）。
+
+    此前为了这 48KB 会把整个 backend/ 打成 tar：132 个文件 / 0.21MB，而且要
+    先 rglob 一遍宿主目录（2 万个 .venv 文件），最后只为了容器里一条
+    ``cp -r .../src/skills/. /skills/``。全仓库没有任何代码引用 /workspace/src。
 
     这个函数只使用稳定 Proxy 暴露的公开能力，因此健康检查重建后的同一个
     Agent、CompositeBackend 和工具对象都能继续复用。
@@ -119,17 +50,7 @@ def bootstrap_sandbox(sandbox) -> None:
     if setup.exit_code != 0:
         raise RuntimeError(f"sandbox directory setup failed: {setup.output}")
 
-    if not _upload_project_to_sandbox(sandbox):
-        raise RuntimeError("project bootstrap upload failed")
-
-    skills_copy = sandbox.execute(
-        "mkdir -p /skills && "
-        "cp -r /workspace/src/src/skills/. /skills/ 2>/dev/null || true"
-    )
-    if skills_copy.exit_code != 0:
-        raise RuntimeError(f"core Skills bootstrap failed: {skills_copy.output}")
-
-    agent_logger.info("Sandbox bootstrap complete: project + core Skills restored")
+    agent_logger.info("Sandbox bootstrap complete: workspace + /skills ready")
 
 
 async def precompute_agent_context(

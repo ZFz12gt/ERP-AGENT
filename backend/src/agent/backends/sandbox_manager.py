@@ -36,6 +36,32 @@ from .sandbox_setup import SandboxConfig, create_secure_sandbox
 
 
 _MONGO_ENABLED: bool | None = None
+_DOCKER_ENABLED: bool | None = None
+
+
+def _docker_enabled() -> bool:
+    """探测 Docker daemon，只探一次。
+
+    daemon 没启动时，后台维护线程原本每 60 秒重试建容器并打一条 ERROR，
+    本地开发时日志会被刷满。探测失败就整个禁用沙箱，由调用方回退到
+    LocalShell，而不是无休止重试。
+    """
+    global _DOCKER_ENABLED
+    if _DOCKER_ENABLED is None:
+        try:
+            import docker
+
+            client = docker.from_env()
+            client.ping()
+            client.close()
+            _DOCKER_ENABLED = True
+        except Exception as exc:
+            _DOCKER_ENABLED = False
+            sandbox_logger.warning(
+                f"Docker daemon 不可用（{type(exc).__name__}），沙箱已禁用，"
+                "Agent 将回退到 LocalShell；图表/文档生成需启动 Docker"
+            )
+    return _DOCKER_ENABLED
 
 
 def _mongo_enabled() -> bool:
@@ -180,6 +206,8 @@ class SandboxManager:
 
     def ensure_warm_pool(self):
         """确保预热池中有足够的空闲容器"""
+        if not _docker_enabled():
+            return
         with self._lock:
             warm_count = sum(
                 1 for e in self._entries.values() if e.state == SandboxState.WARM
@@ -236,7 +264,13 @@ class SandboxManager:
         2. MongoDB 有缓存且健康 → 恢复
         3. 预热池有空闲 → 认领
         4. 新建容器
+
+        Docker daemon 不可用时直接抛错，由 ``create_main_agent`` 捕获并回退
+        到 LocalShell（不在这里做隐含降级，避免调用方以为拿到了容器）。
         """
+        if not _docker_enabled():
+            raise RuntimeError("Docker daemon not available")
+
         with self._lock:
             # 1. 检查用户是否已有沙箱
             container_name = self._user_map.get(user_id)
