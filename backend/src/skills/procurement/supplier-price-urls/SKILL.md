@@ -27,7 +27,7 @@ version: 1.0.0
 
 ## 使用方式
 - 配合 `web_search` 工具搜索最新报价
-- 配合 `web-scraper` 技能抓取报价页面
+- 用 `run_skill("builtin/procurement/web-scraper/SKILL.md", {"url": ...})` 抓取报价页面
 - 将抓取结果与 ERP 中的采购价进行对比
 
 ## 注意事项

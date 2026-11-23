@@ -22,29 +22,48 @@
                  → 选中技能完整正文作为工具结果返回
                  → 需要具体引用时 read_skill_resource(skill_id, path)
                  → 大文件按 next_offset 继续读取
-                 → 使用已有业务工具/沙箱完成任务
+                 → 技能声明了 runtime 时用 run_skill(skill_id, params) 执行
+                 → 其余情况使用已有业务工具/沙箱完成任务
 ```
 
-`list_skills(query, offset, limit)` 支持目录搜索和翻页。ID 包含来源，避免基础技能与用户技能重名覆盖，例如 `builtin/采购/SKILL.md`、`user/my-skill/SKILL.md`。
+`list_skills(query, offset, limit)` 支持目录搜索和翻页。ID 形如 `builtin/procurement/web-scraper/SKILL.md`；只能使用目录里出现过的 ID，其他来源（例如 `user/...`）一律拒绝。
+
+## 执行契约（run_skill）
+
+只做披露还不够：模型原来读完正文后自己拼 `python .../scraper.py` 命令，路径、参数名、超时、输出长度都没有边界。现在技能自己声明可执行入口：
+
+```yaml
+runtime:
+  entry: scraper.py        # 唯一允许执行的脚本
+  timeout: 90              # 进程硬超时
+  params:
+    url: {type: string, required: true}
+  artifacts: [/output/scraped.json]
+```
+
+- 脚本路径、解释器、参数名都来自技能文件，工具参数只能提供参数**值**，并且先过类型校验；多传未声明的参数直接失败，不执行。
+- 输出截断到 20,000 字符，返回 `exit_code / success / duration_ms / artifacts`。
+- 目录中只有声明合法 `runtime` 的技能带 `runnable=true`。
+- 执行路径：有容器沙箱就在容器内跑；**沙箱不可用时默认拒绝执行**（本机执行等于把宿主权限、`.env` 里的 Key 交给技能代码），`run_skill` 会提示改用 `read_skill`。本地演示确实要跑脚本，才显式设 `SKILL_ALLOW_LOCAL_EXECUTION=true`，此时用当前解释器跑同一脚本，`/output`、`/workspace` 映射到本机临时目录。
 
 ## 实现与兼容
 
 - `backend/src/agent/progressive_skills.py`：目录发现、frontmatter 解析、读取工具、中间件及子 Agent 接入。
-- `backend/src/agent/main_agent.py`：替换全量正文注入，注册三个工具；`skills=None` 避免与框架内置加载器重复运行。
-- 基础技能读取项目 `src/skills`，用户技能读取 Store 的 `("persisted-skills", user_id)` 命名空间。工具参数不能指定其他用户。
+- `backend/src/agent/main_agent.py`：替换全量正文注入，注册四个工具（`list_skills`、`read_skill`、`read_skill_resource`、`run_skill`）并注入执行器；`skills=None` 避免与框架内置加载器重复运行。
+- 技能只来自仓库里的 `src/skills`，没有第二个装载源：用户技能 Store、安装工具、重建后恢复链路已整体删除（没有写入方，留着只会空转）。
 - 目录每次模型调用前重新发现，同一缓存 Session 也能看到持久化技能的安装、修改和删除。异步模型调用中的同步发现在线程中执行。
 - 只有 frontmatter 的名称与描述进入目录，不会从正文截取摘要。独立 Markdown 只有显式 description 且同目录没有 SKILL.md 时才视作旧格式技能。
-- SkillsSyncMiddleware / UserSkillsRestoreMiddleware 仍负责沙箱物理文件和依赖。本文的按需加载指进入模型上下文的时机，不是“只有选中技能才下载文件”。
+- SkillsSyncMiddleware / 沙箱健康与熔断负责物理文件与可用性。本文的按需加载指进入模型上下文的时机，不是“只有选中技能才下载文件”。
 
 ## 边界与限制
 
 - 目录最多 8,000 字符；单个技能正文最多 64 KiB，超限明确失败而非截断正文；文本资源最多 1 MiB，每次最多返回 16,000 字符（默认 12,000）。这些是字符/字节限制，不是 token 限制。
 - 用户目录分页扫描最多 2,000 条持久化文件记录；超限会提示目录可能不完整。每次刷新有文件/Store I/O 开销，尚未做大规模目录吞吐基准。
 - 禁止绝对路径、`..`、隐藏路径、符号链接及跨嵌套技能目录读取；只允许指定文本扩展名，并拒绝常见密钥文件名。文件过滤不是任意内容的秘密检测，不能把密钥放入技能文档。
-- 技能是低信任参考资料；工具只读，不会执行脚本。原有订单审批与工具授权仍有效。技能可见性不是独立细粒度权限系统。
+- 技能是低信任参考资料；读取工具只读，不执行脚本。只有带合法 `runtime` 声明的技能能被 `run_skill` 执行，且脚本路径和参数名都不接受工具输入。原有订单审批与工具授权仍有效。技能可见性不是独立细粒度权限系统。
 - “先正文、后资源”由提示引导，不是强制状态机；已知资源可以直接读取。也不能保证模型每次都选对技能，应结合真实任务继续评估选择质量。
 - 已读正文作为 ToolMessage 保留在当前历史中，由现有上下文压缩机制处理，不会自动逐轮驱逐。没有新增技能结果缓存，因此重复读取仍会产生工具结果和上下文开销。
-- 读取内容来自项目文件/用户 Store。返回的 `execution_path` 在 Docker 模式下是预期同步位置，不代表这个工具已经确认物理文件与依赖恢复成功；无 Docker 时不保证用户技能可在该路径执行。
+- 读取内容来自仓库里的技能文件。返回的 `execution_path` 在 Docker 模式下是预期同步位置，不代表这个工具已经确认物理文件同步成功。
 - 删除/更新会改变下一次目录及读取结果，但不会抹除已经进入对话历史的旧内容。
 
 ## 测试与测量
@@ -55,14 +74,34 @@
 cd backend
 .venv/Scripts/python.exe -m unittest src.test.test_progressive_skills src.test.test_sandbox_lifecycle src.test.test_hybrid_review src.test.test_jev_router src.test.test_memory_integration -q
 .venv/Scripts/python.exe -m src.test.test_memory_layer
-.venv/Scripts/python.exe -m src.test.measure_skill_prompt
-```
 
-本次结果：67 项 unittest（含 19 项新增专项）及 34 项记忆测试通过。覆盖真实 LangChain 同步/异步图、DeepAgents 主 Agent 委派到子 Agent 后按需读取、三层内容进入提示的时机、用户隔离、中文路径、动态更新、分页及路径拒绝。
+# 技能自检（frontmatter / runtime 入口 / 正文引用的文件是否真实存在）
+.venv/Scripts/python.exe -m evals.skills.lint
+# 披露成本与选择准确率对照实验（--budget-only 不调用模型）
+.venv/Scripts/python.exe -m evals.skills.run --limit 5```
+
+本次结果：`src/test` 共 128 项通过（7 项跳过），其中 `test_progressive_skills` 19 项，5 项覆盖 `run_skill`（参数白名单、越界拒绝、真实子进程跑通产物落盘）。覆盖真实 LangChain 同步/异步图、DeepAgents 主 Agent 委派到子 Agent 后按需读取、三层内容进入提示的时机、中文路径、分页及路径拒绝。
 
 图执行使用脚本化模型和内存 Store；本次未运行真实模型、MongoDB、Docker 的端到端组合，因此测试证明链路与边界，不证明线上技能选择准确率。
 
-测量脚本读取本地基线标签 `baseline/pre-progressive-skills-20261009`（本地开发标签，未随公开仓库发布）。相同 9 个基础技能，旧技能提示片段 10,516 字符，新目录 1,476 字符，减少 85.96%。不含新增工具 schema、其他系统提示及后续正文读取；不是 Token、费用、延迟或准确率提升数据。
+`evals/skills/run.py --budget-only` 读取当前 `src/skills` 实测：全量注入 6,606 字符，只给目录 1,418 字符（省 79%）。
+
+准确率对照（全部 46 条任务：8 个技能各 3~5 条 + 9 条负例；OpenAI 兼容端点，temperature=0，连续 3 次结果一致）：
+
+| 臂 | 选对技能 | system 字符 | tokens | 耗时 |
+|---|---:|---:|---:|---:|
+| full（全量注入） | 40/46 | 6,441 | 130,984 | 22,268ms |
+| index（只给目录） | **46/46** | 1,430 | **27,937** | 22,661ms |
+
+分组看差异：full 的 6 条错题集中在 `supplier-analysis`（5 条只对 2 条，错答成 `procurement-analysis`）与负例（9 条错 3 条，直接把工具名当成技能名）。index 两组都是满分。
+
+```bash
+.venv/Scripts/python.exe -m evals.skills.run --base-url <端点地址> --model <模型名>
+.venv/Scripts/python.exe -m evals.skills.run            # 或用项目 DeepSeek 配置（需 DEEPSEEK_API_KEY）
+.venv/Scripts/python.exe -m evals.skills.run --limit 5  # 小样本冒烟
+```
+
+口径限制：46 条任务、单一模型、单轮无重试、temperature=0。能说的是“省下 79% 系统提示与约 4.7 倍 token，46 条任务上选择质量没下降”，不当成泛化精度声明。
 
 ## 启动后的人工验收
 
@@ -70,7 +109,7 @@ cd backend
 
 1. 问“你好”，查看首轮模型输入中仅有技能目录，没有全量技能正文。
 2. 要求“先列出与采购相关的技能，然后读取合适技能，按需要查看其引用文件”，检查工具调用依次按需发生。
-3. 安装用户技能后，在同一会话调用 `list_skills` 验证可发现；用另一个用户验证不可见。
+3. 对带 `runnable=true` 的技能调用 `run_skill`，确认参数按 schema 校验、产物路径回传。
 4. 触发子任务，确认子 Agent 拥有相同的读取工具；不要要求它预读全部技能。
 
 本次开发分支为 `codex/progressive-skills`，改造前基线标签为本地开发记录。需要对照时用单独 worktree 检出基线，不要用强制重置覆盖当前工作。

@@ -282,7 +282,7 @@ class MongoDBStore(BaseStore):
         """构造 Mongo 数组字段的前缀查询。
 
         ``namespace`` 在 Mongo 中保存为数组。对整个数组做正则不会跨元素匹配
-        ``("persisted-skills", "alice")``，因此必须逐段匹配
+        ``("memories", "alice")``，因此必须逐段匹配
         ``namespace.0``、``namespace.1``，才能保证可查性和用户隔离。
         """
         return {f"namespace.{index}": value for index, value in enumerate(prefix)}

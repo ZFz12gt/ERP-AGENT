@@ -90,16 +90,6 @@ SANDBOX_PIP_INDEX_URL = get_env("PIP_INDEX_URL") or "https://mirrors.aliyun.com/
 SANDBOX_WORKSPACE_SIZE = get_env("SANDBOX_WORKSPACE_SIZE", "1g")
 SANDBOX_TMPFS_SIZE = get_env("SANDBOX_TMPFS_SIZE", "256m")
 
-# ============ Store 命名空间 ============
-SKILLS_STORE_NAMESPACE = ("persisted-skills",)
-# 记忆命名空间统一在 agent/memory/namespaces.py，这里不放第二份。
-
-
-def skills_store_namespace(user_id: str) -> tuple[str, str]:
-    """Return the isolated Store namespace for one user's custom Skills."""
-    return (*SKILLS_STORE_NAMESPACE, user_id)
-
-
 # ============ Agent 配置 ============
 MAX_MODEL_CALLS = get_env_int("MAX_MODEL_CALLS", 50)
 MAX_TOOL_CALLS = get_env_int("MAX_TOOL_CALLS", 30)

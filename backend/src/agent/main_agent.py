@@ -2,6 +2,9 @@
 主入口：create_main_agent() + precompute_agent_context()
 DeepAgent 核心组装 — 严格遵循 Harness Engineering 架构
 """
+import shlex
+import subprocess
+import sys
 from typing import Optional
 from pathlib import Path
 from deepagents import create_deep_agent, RubricMiddleware
@@ -13,10 +16,11 @@ from langchain.agents.middleware import (
 
 from .config import (
     get_llm,
-    INTERRUPT_ON_TOOLS, skills_store_namespace,
+    INTERRUPT_ON_TOOLS,
     MAX_MODEL_CALLS, MAX_TOOL_CALLS,
     SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
 )
+from .env_utils import get_env_bool
 from .schema import ProcurementContext
 from .log_utils import agent_logger
 from .memory.config import DEFAULT_MEMORY_CONFIG
@@ -111,10 +115,10 @@ def create_main_agent(
 
     组装顺序（严格遵循文档）：
     1. LLM（DeepSeek）
-    2. CompositeBackend 三层路由（default=sandbox, /memories/=Store, /persisted-skills/=Store）
+    2. CompositeBackend 两层路由（default=sandbox, /memories/=Store）
     3. 工具加载（MCP + chart + web_search + hitl）
     4. 子Agent配置（YAML声明式）
-    5. 中间件栈（7自定义 + 框架内置）
+    5. 中间件栈（自定义 + 框架内置）
     6. 创建 Agent
 
     Args:
@@ -180,9 +184,6 @@ def create_main_agent(
         backend_routes["/memories/"] = StoreBackend(
             namespace=lambda _rt: (user_context.user_id,),
         )
-        backend_routes["/persisted-skills/"] = StoreBackend(
-            namespace=lambda _rt: skills_store_namespace(user_context.user_id),
-        )
     composite_backend = CompositeBackend(
         default=sandbox_backend,
         routes=backend_routes,
@@ -192,14 +193,13 @@ def create_main_agent(
     from .tools.mcp_client import load_mcp_tools_sync
     from .tools.chart_generator import generate_chart
     from .tools.web_search import web_search
-    from .tools.web_fetch import web_fetch, install_skill
-    from .tools.skill_management import list_user_skills
+    from .tools.web_fetch import web_fetch
     from .tools.hitl_tools import request_order_info
     from .tools.download_sandbox_file import download_sandbox_file, list_sandbox_files
     from .tools.document_generator import generate_document, generate_table_report
 
     mcp_tools = load_mcp_tools_sync()
-    custom_tools = [generate_chart, web_search, web_fetch, install_skill, list_user_skills, request_order_info,
+    custom_tools = [generate_chart, web_search, web_fetch, request_order_info,
                     download_sandbox_file, list_sandbox_files,
                     generate_document, generate_table_report]
 
@@ -213,8 +213,37 @@ def create_main_agent(
     from .progressive_skills import (
         SkillCatalog, ProgressiveSkillsMiddleware, attach_to_subagents, SLOT,
     )
-    skill_catalog = SkillCatalog(SKILLS_DIR, store=store, user_id=user_context.user_id,
-                                 sandbox=managed_sandbox)
+
+    # Skill 执行契约：脚本与解释器由 skill 的 frontmatter 声明，argv 由工具校验后
+    # 拼装，模型无法指定命令。沙箱可用时在容器内跑；无沙箱时默认**拒绝执行**
+    # —— 本机跑脚本等于把宿主权限（含 .env 里的 Key）交给技能代码。
+    def _skill_executor(argv: list[str], timeout: int) -> tuple[int, str]:
+        from .backends.sandbox_holder import get_sandbox
+        sandbox = get_sandbox(user_context.user_id)
+        if sandbox is not None:
+            result = sandbox.execute(" ".join(shlex.quote(a) for a in argv), timeout=timeout)
+            return result.exit_code, result.output
+        command = argv if argv[0] in ("bash", "sh") else [sys.executable, *argv[1:]]
+        try:
+            proc = subprocess.run(command, capture_output=True, text=True,
+                                  timeout=timeout, errors="replace")
+        except subprocess.TimeoutExpired:
+            return 124, f"timed out after {timeout}s"
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+    # 只有容器沙箱，或显式打开本地执行开关时，才注册执行器；否则 run_skill
+    # 只会告诉模型“当前环境不能执行，请用 read_skill”。
+    allow_local = (not managed_sandbox) and get_env_bool("SKILL_ALLOW_LOCAL_EXECUTION", False)
+    if not managed_sandbox and not allow_local:
+        agent_logger.warning(
+            "Sandbox unavailable: skill scripts will not run on the host. "
+            "Set SKILL_ALLOW_LOCAL_EXECUTION=true only for local demos."
+        )
+    skill_catalog = SkillCatalog(
+        SKILLS_DIR,
+        sandbox=managed_sandbox,
+        executor=_skill_executor if (managed_sandbox or allow_local) else None,
+    )
     skill_read_tools = skill_catalog.tools()
     all_tools.extend(skill_read_tools)
 
@@ -251,7 +280,6 @@ def create_main_agent(
     from .middlewares.sandbox_health import SandboxHealthMiddleware
     from .middlewares.context_injection import ContextInjectionMiddleware
     from .middlewares.skills_sync import SkillsSyncMiddleware
-    from .middlewares.user_skills_restore import UserSkillsRestoreMiddleware
     from .middlewares.memory_update import MemoryUpdateMiddleware
     from .middlewares.warm_memory import WarmMemoryMiddleware, WARM_MEMORY_SLOT
     from .middlewares.sandbox_breaker import SandboxCircuitBreakerMiddleware
@@ -266,25 +294,18 @@ def create_main_agent(
     # - FilesystemMiddleware, SkillsMiddleware, SubAgentMiddleware
     # - TodoListMiddleware, PatchToolCallsMiddleware, MemoryMiddleware
     # 我们只需添加自定义中间件 + 调用限制
-    # 沙箱重建后不仅替换底层 Docker 连接，还要重新填充项目、基础 Skills 和
-    # 用户持久化 Skills。两个中间件持有同一个稳定 Proxy，缓存必须一起失效。
+    # 沙箱重建后不仅替换底层 Docker 连接，还要重新填充基础 Skills。
+    # 中间件持有同一个稳定 Proxy，缓存必须一起失效。
     skills_sync_middleware = SkillsSyncMiddleware(
         skills_dir=SKILLS_DIR,
-        sandbox_backend=sandbox_backend if managed_sandbox else None,
-    )
-    user_skills_restore_middleware = UserSkillsRestoreMiddleware(
-        store=store,
-        user_id=user_context.user_id,
         sandbox_backend=sandbox_backend if managed_sandbox else None,
     )
 
     def _rehydrate_after_sandbox_rebuild(_replacement) -> None:
         bootstrap_sandbox(sandbox_backend)
         skills_sync_middleware.invalidate()
-        user_skills_restore_middleware.invalidate()
         # 立即回填，避免本次失败后的下一条请求才重新拥有 Skills。
         skills_sync_middleware.sync_now()
-        user_skills_restore_middleware.restore_now()
 
     middlewares = [
         # --- 自定义中间件（执行顺序 1→7）---
@@ -300,8 +321,7 @@ def create_main_agent(
         WarmMemoryMiddleware(store=store, user_id=user_context.user_id),
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
-        user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
-        MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好 + 情节写入
+        MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 5. 偏好 + 情节写入
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
         # --- Harness 评审器（RubricMiddleware）---
         # 收到 rubric 后，grader 子Agent 结构化产出 satisfied/needs_revision/failed，

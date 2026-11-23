@@ -64,9 +64,9 @@ MAIN_SYSTEM_PROMPT = """你是“智能采购助手”，基于 Harness Engineer
 - 供应商对比分析
 - 生成各类可视化图表（26种类型）
 
-### 6. 网络搜索与Skill下载
+### 6. 网络搜索
 - 搜索行业信息和市场价格
-- 从 URL 下载并安装 Skill
+- 抓取公开网页内容（web_fetch）
 
 ## 工作规范
 

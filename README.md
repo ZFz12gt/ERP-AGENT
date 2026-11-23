@@ -18,6 +18,17 @@
 
 ---
 
+## 2026-11-23 更新：Skills 执行契约（run_skill）
+
+- **技能从说明书变成可执行零件**：`SKILL.md` 可声明 `runtime`（入口脚本、解释器、超时、参数 schema、产物路径）。模型只能选技能和填参数，脚本路径与参数名都来自技能文件；多传未声明参数、类型不符、入口越出技能目录一律拒绝且不执行。输出截断到 20,000 字符，返回 `exit_code/success/duration_ms/artifacts`。Docker 模式在容器内执行，LocalShell 模式用当前解释器跑同一脚本。
+- **目录带信号**：只有 `runtime` 声明合法的技能标 `runnable=true`，模型据此决定 `run_skill` 还是只用文字指导。
+- **自检**：`python -m evals.skills.lint` 检查 frontmatter、入口文件存在性、正文引用的文件是否真实存在、参数声明与脚本 `--flag` 是否对得上；非 0 退出码可直接进 CI。
+- **度量**：`python -m evals.skills.run --budget-only` 实测全量注入 6,606 字符 vs 只给目录 1,418 字符（省 79%）。选择准确率对照（46 条任务：8 个技能各 3~5 条 + 9 条负例；连续 3 次结果一致）：只给目录 **46/46 正确 / 27,937 tokens**，全量注入 **40/46 正确 / 130,984 tokens**（supplier-analysis 5 条里只对 2 条、负例 9 条里错 3 条，把工具名当成了技能）。单模型单轮，只说“选择质量没降、token 降约 4.7 倍”，不当统计结论。
+- **清理**：删除与新设计冲突的 `skills/main/skill-management`（教模型用 bash 跑 `download_skill.py` 并持久化到 Store）、无人调用的 `tools/assign_skill.py`、以及无 frontmatter 且含 `curl | bash` 安装指令的 `pdf-image-text-extractor.md`。
+- **删除用户技能 Store 链路**：`tools/web_fetch.py` 的 `install_skill`（运行时会往源码目录 `src/skills/` 写文件）、`middlewares/user_skills_restore.py`、`tools/skill_management.py`（`list_user_skills`）与 `persisted-skills` 命名空间。写入方全部移除后这条链路只能空转；技能只来自仓库 `src/skills`，执行统一走 `run_skill`。
+
+实现、限制与复现见 [Skills 渐进披露说明](docs/PROGRESSIVE_SKILLS.md) 和 [L26S 教程](Tutorial/L26S-Skills怎么才能真的会干活.md)。
+
 ## 2026-10-23 更新：Langfuse 可观测性与真实模型验收
 
 - **可选元数据追踪**：新增 Langfuse 接入，默认关闭；缺少配置或依赖时业务照常执行。网页每次 stream/resume 生成独立 Trace，同一会话通过 HMAC 假名化的 session_id 关联，模型、工具与子链路按回调 run_id 建立父子关系。
@@ -164,10 +175,11 @@ TYPESAFE_MODEL=jev-1.13.0
 │  │          │ │ (Docker+Store)│ │ 框架内置)    │ │ order      │ │
 │  └──────────┘ └───────────────┘ └─────────────┘ └────────────┘ │
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Tools: 23 MCP + 15 Custom = 38 个显式工具（默认）             ││
-│  │ chart(26种) + web_search + web_fetch + install_skill         ││
-│  │ + hitl_tools + download_sandbox_file + document_generator    ││
-│  │ + read_memory/remember + list_skills/read_skill(_resource)   ││
+│  │ Tools: 23 MCP + 14 Custom = 37 个显式工具（默认）             ││
+│  │ chart(26种) + web_search + web_fetch + hitl_tools               ││
+│  │ + download_sandbox_file + document_generator                  ││
+│  │ + read_memory/remember + list_skills/read_skill(_resource)    ││
+│  │ + run_skill（仅容器沙箱，或 SKILL_ALLOW_LOCAL_EXECUTION=true） ││
 │  └─────────────────────────────────────────────────────────────┘│
 └────────────────────────────┬────────────────────────────────────┘
                              │ MCP (SSE)
@@ -254,22 +266,20 @@ Docker 给 tmpfs 默认补的 `noexec` 会让它们加载失败。
 | 2 | HarnessPhaseMiddleware | 阶段状态机 + 规则与模型混合路由 |
 | 3 | ContextInjectionMiddleware | 用户上下文注入（工厂模式隔离） |
 | 3.5 | WarmMemoryMiddleware | 注入用户记忆（偏好 + 最近情节），按 TTL 缓存，摘要上限 4000 字符 |
-| 3.8 | ProgressiveSkillsMiddleware | 技能目录渐进披露（先目录，正文与资源按需读取） |
+| 3.8 | ProgressiveSkillsMiddleware | 技能目录渐进披露（先目录，正文与资源按需读取）+ `run_skill` 执行契约 |
 | 4 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
-| 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
-| 6 | ToolsSummarizationMiddleware | 工具调用摘要监控 |
-| 7 | MemoryUpdateMiddleware | 偏好合并写入 + 情节摘要归档（写后失效注入缓存） |
+| 5 | MemoryUpdateMiddleware | 偏好合并写入 + 情节摘要归档（写后失效注入缓存） |
 | 8 | SandboxCircuitBreakerMiddleware | 沙箱熔断器（三态模型） |
 | 9 | SafeRubricMiddleware | 基于框架 RubricMiddleware 审查；写操作后禁止自动重放 |
 | 10 | ReviewExecutionGate | 根据本轮工具记录升级评审，after_agent 逆序下先于 Grader 执行 |
 | 11 | ModelCallLimitMiddleware | 模型调用次数限制 |
 | 12 | ToolCallLimitMiddleware | 工具调用次数限制 |
 
-### 7. 默认 38 个显式注册工具
+### 7. 默认 37 个显式注册工具
 - **23 个 MCP 工具**：供应商(5) + 零部件(5) + 订单(7) + 库存(6)
-- **10 个自定义工具**：chart_generator, web_search, web_fetch, install_skill, list_user_skills, request_order_info, download_sandbox_file, list_sandbox_files, generate_document, generate_table_report
+- **8 个自定义工具**：chart_generator, web_search, web_fetch, request_order_info, download_sandbox_file, list_sandbox_files, generate_document, generate_table_report
 - **2 个记忆工具**：read_memory、remember；`MEMORY_TOOLS_ENABLED=false` 时不注册。
-- **3 个技能读取工具**：list_skills、read_skill、read_skill_resource（渐进披露）。
+- **4 个技能工具**：list_skills、read_skill、read_skill_resource（渐进披露）+ run_skill（执行声明了 runtime 的技能），技能自检见 `evals/skills/lint.py`。
 
 以上不包含 DeepAgents 自动提供的文件、执行、规划和委派工具，实际可用工具还取决于 MCP 连接与框架配置。
 
@@ -562,7 +572,7 @@ MongoDB → Docker沙箱 → MCP Server(:9000) → Backend API(:8000) → Fronte
 订单创建/更新需人工审批，缺少字段时触发信息补充中断。基于 LangGraph 的 interrupt/resume 机制，前端展示审批卡片和信息补充表单。
 
 ### 5. 中间件栈
-沙箱健康检查、用户上下文注入（工厂模式防串扰）、技能增量同步、用户技能恢复、工具摘要监控、偏好自动提取、熔断器保护、调用限制。每个中间件都有明确的职责边界。
+沙箱健康检查、用户上下文注入（工厂模式防串扰）、技能增量同步、工具摘要监控、偏好自动提取、熔断器保护、调用限制。每个中间件都有明确的职责边界。
 
 ### 6. MCP 协议解耦
 Agent 不直接调用 ERP API，而是通过 MCP Server 提供的 23 个标准化工具交互。MCP 层可独立部署、独立扩展，Agent 侧无需关心 ERP 接口细节。

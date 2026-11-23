@@ -33,8 +33,7 @@ version: 1.0.0
 - **趋势分析**: 月度采购金额/数量变化趋势
 
 ### Step 4: 可视化生成
-- 调用 `generate_chart` 工具生成图表
-- 参考 `/skills/procurement/chart_params.md` 选择合适图表类型
+- 调用 `generate_chart` 工具生成图表（图表类型以工具参数为准，不需要另查参数表）
 - 常用图表：
   - 供应商对比 → 分组柱状图 (bar_grouped)
   - 价格趋势 → 折线图 (line)
