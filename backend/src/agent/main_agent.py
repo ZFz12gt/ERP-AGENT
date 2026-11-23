@@ -61,7 +61,7 @@ async def precompute_agent_context(
     """
     预计算 Agent 上下文
 
-    从 Store 加载用户历史偏好与 WARM 层记忆摘要，构造完整的 ProcurementContext。
+    从 Store 加载用户记忆（偏好 + 近期情节摘要），构造完整的 ProcurementContext。
     如果 Store 不可用则使用默认值。
     """
     preferences = {}
@@ -69,23 +69,12 @@ async def precompute_agent_context(
 
     if store is not None:
         try:
-            namespace = ("user-preferences", user_id)
-            items = store.search(namespace)
-            for item in items:
-                if item.key == "preferences" and isinstance(item.value, dict):
-                    preferences.update(item.value)
-            if preferences:
-                agent_logger.info(f"Loaded preferences for {user_id}: {list(preferences.keys())}")
-        except Exception as e:
-            agent_logger.warning(f"Failed to load preferences: {e}")
-
-        # WARM 层：语义记忆（偏好）+ 近期情节摘要，常驻注入系统提示词
-        try:
             keeper = MemoryKeeper(store, user_id, DEFAULT_MEMORY_CONFIG)
-            keeper.migrate_legacy_preferences()
+            prefs = keeper.load_preferences()
+            if prefs:
+                preferences.update(prefs)
+                agent_logger.info(f"Loaded preferences for {user_id}: {list(prefs.keys())}")
             warm_memory = keeper.build_warm_brief()
-            if not preferences:
-                preferences.update(keeper.load_preferences())
         except Exception as e:
             agent_logger.warning(f"Failed to build warm memory: {e}")
 
@@ -214,7 +203,7 @@ def create_main_agent(
                     download_sandbox_file, list_sandbox_files,
                     generate_document, generate_table_report]
 
-    # 三层记忆：COLD 层按需检索 + 显式写入（WARM 层已在系统提示词里常驻注入）
+    # 记忆工具：早于注入窗口的历史按需检索 + 显式写入
     if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
         from .tools.memory_tools import read_memory, remember
         custom_tools.extend([read_memory, remember])
@@ -264,7 +253,6 @@ def create_main_agent(
     from .middlewares.skills_sync import SkillsSyncMiddleware
     from .middlewares.user_skills_restore import UserSkillsRestoreMiddleware
     from .middlewares.memory_update import MemoryUpdateMiddleware
-    from .middlewares.memory_consolidation import MemoryConsolidationMiddleware
     from .middlewares.warm_memory import WarmMemoryMiddleware, WARM_MEMORY_SLOT
     from .middlewares.sandbox_breaker import SandboxCircuitBreakerMiddleware
     # Harness 阶段状态机 + 评审器（真 Harness 架构核心）
@@ -313,8 +301,7 @@ def create_main_agent(
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
         user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
-        MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好提取（WARM）
-        MemoryConsolidationMiddleware(store=store, user_id=user_context.user_id),   # 7.5 情节归档 + 遗忘（COLD）
+        MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好 + 情节写入
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
         # --- Harness 评审器（RubricMiddleware）---
         # 收到 rubric 后，grader 子Agent 结构化产出 satisfied/needs_revision/failed，

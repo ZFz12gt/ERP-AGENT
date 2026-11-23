@@ -30,17 +30,21 @@ def main():
         store = FakeStore()
         keeper = MemoryKeeper(store, 'scale-test')
         for i in range(count):
-            keeper.upsert_semantic(f'preference-{i}', f'record-{i} ' + '采购偏好测试内容' * 30)
+            keeper.add_episode(f't-{i}', summary=f'{i} ' + '采购偏好测试内容' * 30)
+        keeper.remember('单笔采购不超过 50 万', key='budget_cap')
+        from src.agent.middlewares.warm_memory import invalidate
+        invalidate('scale-test')
         raw = keeper.build_warm_brief()
         request = SimpleNamespace(system_message=SystemMessage(content=WARM_MEMORY_SLOT),
                                   override=lambda **kw: SimpleNamespace(**kw))
         refreshed = WarmMemoryMiddleware(store, 'scale-test')._refresh(request)
         injected = ''.join(b.get('text', '') for b in refreshed.system_message.content_blocks)
-        scaling.append(dict(records=count, raw_brief_characters=len(raw), injected_characters=len(injected), bounded=len(injected)<=4000))
+        scaling.append(dict(episodes=count, raw_brief_characters=len(raw), injected_characters=len(injected), bounded=len(injected)<=4000))
     output = {'scope': 'offline fake sandbox/store; no real Docker recovery time, Mongo concurrency or semantic quality measured',
               'regression': results, 'memory_scaling': scaling,
               'caveat': 'Truncation is a size bound, not proven lossless compression or token/cost improvement.'}
     target = Path(__file__).parent / 'results/component-v1.json'
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(output, ensure_ascii=False, indent=2))
 

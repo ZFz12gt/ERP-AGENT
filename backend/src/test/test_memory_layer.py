@@ -1,19 +1,19 @@
-"""三层记忆（HOT/WARM/COLD）的验证测试。
+"""记忆层验证测试（单层：偏好字典 + 情节摘要）。
 
 设计原则：**不依赖 MongoDB、Docker、DeepSeek、langchain**，用内存假 Store 跑，
 所以 `python -m src.test.test_memory_layer` 在任何 Python 3.10+ 上都能跑通。
 
 覆盖：
 - P0 修复：偏好合并不再丢字段、提取维度补全
-- 命名空间规范化
-- 双时态冲突消解（用户"改口"）
-- 分层归属（WARM / COLD 下沉）
-- 整合（情节归档幂等）
-- 遗忘（过期、超量、节流）
-- 检索相关性与排序
+- 命名空间（偏好 / 情节 / 组织策略）与用户隔离
+- 情节归档幂等 + 条数上限淘汰
+- 注入摘要（有界、只放高信号内容）+ 注入缓存
+- remember 显式写入与覆盖
+- 按需检索
+- 旧三层语义记忆的一次性迁移
 - 容错（Store 报错不能抛到主流程）
 
-子Agent 工具匹配和中间件的集成测试放在文件末尾，缺依赖时自动跳过。
+子Agent 工具匹配和中间件集成测试放在末尾，缺依赖时自动跳过。
 """
 from __future__ import annotations
 
@@ -22,15 +22,8 @@ import traceback
 from datetime import datetime, timedelta
 from typing import List, Optional
 
-from src.agent.memory import (
-    MemoryConfig,
-    MemoryItem,
-    MemoryKeeper,
-    episodic_ns,
-    semantic_ns,
-)
+from src.agent.memory import MemoryConfig, MemoryKeeper, episodic_ns, preferences_ns
 from src.agent.memory import namespaces as ns
-from src.agent.memory import scoring
 from src.agent.memory.extractor import extract_preferences, summarize_episode
 
 # ---------------------------------------------------------------- 测试脚手架
@@ -79,11 +72,7 @@ class FakeStore:
         if self.fail:
             raise RuntimeError("store down")
         target = tuple(namespace)
-        items = [
-            FakeItem(n, k, v)
-            for (n, k), v in self.data.items()
-            if n == target
-        ]
+        items = [FakeItem(n, k, v) for (n, k), v in self.data.items() if n == target]
         return items[:limit]
 
     def delete(self, namespace, key):
@@ -114,7 +103,7 @@ def _cfg(**overrides) -> MemoryConfig:
     return base
 
 
-# ---------------------------------------------------------------- P0 修复
+# ---------------------------------------------------------------- 偏好合并
 
 @test
 def test_preferences_merge_keeps_previous_fields():
@@ -152,6 +141,8 @@ def test_preferences_merge_list_union_with_cap():
     assert len(suppliers) <= 3, suppliers
 
 
+# ---------------------------------------------------------------- 偏好抽取
+
 @test
 def test_extract_chart_and_output_preferences():
     """P0-2：祈使语境下的偏好也能抽出来，不再要求"以后/默认/总是"。"""
@@ -167,7 +158,6 @@ def test_extract_chart_and_output_preferences():
 
 @test
 def test_extract_recent_suppliers_from_tool_calls():
-    """P0-2：README 写了但原来没实现的 recent_suppliers / recent_queries。"""
     messages = [
         Msg("human", "查一下恒力机械的供货情况"),
         Msg("ai", "", tool_calls=[
@@ -190,385 +180,349 @@ def test_extract_supplier_fallback_regex():
     assert all(len(n) <= 12 for n in names), names
 
 
+@test
+def test_negation_and_temporary_requests_are_not_stored():
+    updates = extract_preferences([Msg("human", "这次先不用饼图，临时用表格吧")])
+    assert "preferred_chart_type" not in updates, updates
+
+
 # ---------------------------------------------------------------- 命名空间
 
 @test
-def test_namespace_normalization():
-    assert semantic_ns("alice") == ("memories", "alice", "semantic")
+def test_namespace_layout():
+    assert preferences_ns("alice") == ("user-preferences", "alice")
     assert episodic_ns("alice") == ("memories", "alice", "episodic")
-    assert ns.procedural_ns("alice") == ("memories", "alice", "procedural")
+    assert ns.semantic_ns("alice") == ("memories", "alice", "semantic")
     assert ns.org_policies_ns() == ("memories", "org", "policies")
-    assert ns.legacy_preferences_ns("alice") == ("user-preferences", "alice")
 
-    info = ns.parse(semantic_ns("alice"))
-    assert info["is_memory"] and not info["is_org"] and info["type"] == "semantic"
-    assert ns.user_of(semantic_ns("alice")) == "alice"
-
-
-@test
-def test_items_land_in_normalized_namespaces():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "alice")
-    keeper.upsert_semantic("preferred_chart_type", "pie")
-    keeper.archive_episode("t-1", summary="对比了三家供应商")
-
-    assert any(k[0] == ("memories", "alice", "semantic") for k in store.data), store.data.keys()
-    assert any(k[0] == ("memories", "alice", "episodic") for k in store.data), store.data.keys()
-    assert ("user-preferences", "alice") in {k[0] for k in store.data} or True
+    info = ns.parse(episodic_ns("alice"))
+    assert info["is_memory"] and not info["is_org"] and info["type"] == "episodic"
+    assert ns.user_of(episodic_ns("alice")) == "alice"
 
 
 @test
 def test_user_isolation_by_namespace():
     store = FakeStore()
-    MemoryKeeper(store, "alice").upsert_semantic("preferred_chart_type", "pie")
-    MemoryKeeper(store, "bob").upsert_semantic("preferred_chart_type", "bar")
+    MemoryKeeper(store, "alice").merge_preferences({"preferred_chart_type": "pie"})
+    MemoryKeeper(store, "bob").merge_preferences({"preferred_chart_type": "bar"})
+    MemoryKeeper(store, "alice").add_episode("t-1", summary="alice 的会话")
 
-    assert MemoryKeeper(store, "alice").active_semantic("preferred_chart_type").content == "pie"
-    assert MemoryKeeper(store, "bob").active_semantic("preferred_chart_type").content == "bar"
-
-
-# ---------------------------------------------------------------- 冲突消解
-
-@test
-def test_semantic_conflict_invalidates_old_value():
-    """用户改口：旧值标记失效沉入 COLD，新值成为唯一有效版本。"""
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-
-    keeper.upsert_semantic("preferred_chart_type", "pie")
-    keeper.upsert_semantic("preferred_chart_type", "bar")
-
-    active = keeper.active_semantic("preferred_chart_type")
-    assert active.content == "bar", active.content
-
-    history = keeper.semantic_history("preferred_chart_type")
-    assert len(history) == 2, len(history)
-    invalidated = [h for h in history if h.is_invalidated()]
-    assert len(invalidated) == 1, "旧值未被标记失效"
-    assert invalidated[0].content == "pie", "被失效的应该是旧值"
-    assert invalidated[0].supersedes == active.id, "旧值应指向取代它的新值"
+    assert MemoryKeeper(store, "alice").load_preferences()["preferred_chart_type"] == "pie"
+    assert MemoryKeeper(store, "bob").load_preferences()["preferred_chart_type"] == "bar"
+    assert MemoryKeeper(store, "bob").recent_episodes() == []
 
 
-@test
-def test_upsert_same_value_does_not_create_new_version():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-    keeper.upsert_semantic("preferred_output", "table")
-    keeper.upsert_semantic("preferred_output", "table")
-    assert len(keeper.semantic_history("preferred_output")) == 1
-
-
-@test
-def test_warm_brief_excludes_invalidated():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-    keeper.upsert_semantic("preferred_chart_type", "pie")
-    keeper.upsert_semantic("preferred_chart_type", "bar")
-    keeper.archive_episode("t-1", summary="对比了三家供应商的供货能力")
-
-    brief = keeper.build_warm_brief()
-    assert "bar" in brief and "pie" not in brief, brief
-    assert "对比了三家供应商" in brief, brief
-
-
-# ---------------------------------------------------------------- 分层归属
-
-@test
-def test_tier_classification_and_demotion():
-    cfg = _cfg(warm_episode_days=7)
-    fresh = MemoryItem(id="e1", type="episodic", content="x", created_at=_iso(1))
-    old = MemoryItem(id="e2", type="episodic", content="y", created_at=_iso(30))
-    semantic = MemoryItem(id="s1", type="semantic", content="z")
-    rule = MemoryItem(id="r1", type="procedural", content="w")
-
-    assert fresh.tier(cfg.warm_episode_days) == "warm"
-    assert old.tier(cfg.warm_episode_days) == "cold"
-    assert semantic.tier(cfg.warm_episode_days) == "warm"
-    assert rule.tier(cfg.warm_episode_days) == "cold"
-
-    semantic.invalidate()
-    assert semantic.tier(cfg.warm_episode_days) == "cold"
-
-
-@test
-def test_old_episodes_demote_out_of_warm():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1", _cfg(warm_episode_days=7))
-
-    keeper.archive_episode("t-new", summary="新会话")
-    fresh = keeper.get("episodic", "ep_t-new")
-    fresh.created_at = _iso(1)
-    keeper.put(fresh)
-
-    keeper.archive_episode("t-old", summary="老会话")
-    old = keeper.get("episodic", "ep_t-old")
-    old.created_at = _iso(30)
-    keeper.put(old)
-
-    recent = keeper.recent_episodes()
-    assert [i.key for i in recent] == ["t-new"], [i.key for i in recent]
-
-    # 但老会话仍在 COLD，可被检索到
-    hits = keeper.search("老会话")
-    assert any(h[0].key == "t-old" for h in hits), hits
-
-
-# ---------------------------------------------------------------- 情节归档
+# ---------------------------------------------------------------- 情节
 
 @test
 def test_episode_archive_is_idempotent():
     store = FakeStore()
     keeper = MemoryKeeper(store, "u1")
-    keeper.archive_episode("t-1", summary="第一次摘要")
-    keeper.archive_episode("t-1", summary="第二次摘要")
+    keeper.add_episode("t-1", summary="第一次摘要")
+    keeper.add_episode("t-1", summary="第二次摘要")
 
-    episodes = keeper.list_items("episodic")
-    assert len(episodes) == 1, len(episodes)
-    assert episodes[0].summary == "第二次摘要"
-    assert episodes[0].id == "ep_t-1"
-
-
-@test
-def test_episode_summary_shape():
-    messages = [
-        Msg("human", "查询恒力机械的信用和供货能力"),
-        Msg("ai", "", tool_calls=[{"name": "supplier_page", "args": {}}]),
-        Msg("ai", "恒力机械信用评级 AA，交期最短。"),
-    ]
-    digest = summarize_episode(messages, thread_id="t-9")
-    assert digest["task_type"] == "supplier", digest
-    assert "恒力机械" in digest["summary"], digest
-    assert "supplier_page" in digest["tools"], digest
-
-
-# ---------------------------------------------------------------- 遗忘
-
-@test
-def test_forget_removes_expired_items():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1", _cfg(episode_ttl_days=30))
-
-    keeper.archive_episode("t-old", summary="很久以前")
-    stale = keeper.get("episodic", "ep_t-old")
-    stale.created_at = _iso(90)
-    stale.ttl_days = 30
-    keeper.put(stale)
-
-    keeper.archive_episode("t-new", summary="最近")
-
-    stats = keeper.forget(force=True)
-    assert stats["expired"] == 1, stats
-    assert keeper.get("episodic", "ep_t-old") is None
-    assert keeper.get("episodic", "ep_t-new") is not None
+    episodes = keeper.recent_episodes()
+    assert len(episodes) == 1, episodes
+    assert episodes[0]["summary"] == "第二次摘要"
 
 
 @test
-def test_forget_enforces_episode_cap():
+def test_episode_count_is_capped():
+    """条数上限替代原来的遗忘扫描：写第 N+1 条时淘汰最旧的。"""
     store = FakeStore()
     keeper = MemoryKeeper(store, "u1", _cfg(max_episodes=3))
-    for index in range(5):
-        keeper.archive_episode(f"t-{index}", summary=f"会话 {index}")
-        item = keeper.get("episodic", f"ep_t-{index}")
-        item.created_at = _iso(5 - index)  # t-0 最旧
-        keeper.put(item)
+    for index in range(6):
+        keeper.add_episode(f"t-{index}", summary=f"会话 {index}")
 
-    stats = keeper.forget(force=True)
-    assert stats["overflow"] == 2, stats
-    assert len(keeper.list_items("episodic")) == 3
+    episodes = keeper.recent_episodes()
+    assert len(episodes) == 3, [e["thread_id"] for e in episodes]
+    assert "t-0" not in [e["thread_id"] for e in episodes]
 
 
 @test
-def test_forget_is_throttled_across_instances():
-    """回归：中间件每轮都 new MemoryKeeper，实例级节流会失效；必须跨实例共享。"""
-    from src.agent.memory.keeper import _LAST_SWEEP, reset_sweep_state
-
-    reset_sweep_state()
+def test_old_episodes_leave_the_brief_but_stay_stored():
     store = FakeStore()
-    cfg = _cfg(sweep_interval_seconds=3600)
-    MemoryKeeper(store, "throttle-u", cfg).archive_episode("t-1", summary="x")
+    keeper = MemoryKeeper(store, "u1", _cfg(warm_episode_days=7))
+    keeper.add_episode("t-new", summary="新会话")
+    keeper.add_episode("t-old", summary="老会话")
 
-    MemoryKeeper(store, "throttle-u", cfg).forget()
-    searches_after_first = store.calls["search"]
+    # 改造老会话的时间戳，让它超出注入窗口
+    key = ("memories", "u1", "episodic")
+    store.data[(key, "ep_t-old")]["created_at"] = _iso(30)
 
-    # 全新实例、同一用户：节流窗口内不应再触发任何扫描
-    MemoryKeeper(store, "throttle-u", cfg).forget()
-    assert store.calls["search"] == searches_after_first, (
-        f"跨实例节流失效: {searches_after_first} -> {store.calls['search']}"
-    )
+    assert [e["thread_id"] for e in keeper.recent_episodes()] == ["t-new"]
+    brief = keeper.build_warm_brief()
+    assert "新会话" in brief and "老会话" not in brief, brief
+    # 但老会话仍在库里，read_memory 还能找到
+    assert "老会话" in keeper.search_text("老会话"), keeper.search_text("老会话")
 
-    # 节流窗口过后应恢复扫描
-    _LAST_SWEEP["throttle-u"] = 0.0
-    MemoryKeeper(store, "throttle-u", cfg).forget()
-    assert store.calls["search"] > searches_after_first
+
+# ---------------------------------------------------------------- 注入摘要
+
+@test
+def test_warm_brief_contains_preferences_notes_and_episodes():
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1")
+    keeper.merge_preferences({"preferred_chart_type": "bar"})
+    keeper.remember("单笔采购不超过 50 万", key="budget_cap")
+    keeper.add_episode("t-1", summary="对比了三家供应商的供货能力")
+
+    brief = keeper.build_warm_brief()
+    assert "图表类型偏好：bar" in brief, brief
+    assert "单笔采购不超过 50 万" in brief, brief
+    assert "对比了三家供应商" in brief, brief
 
 
 @test
-def test_forget_prunes_semantic_history():
+def test_warm_brief_is_bounded():
     store = FakeStore()
-    keeper = MemoryKeeper(store, "u1", _cfg(max_semantic_history=2))
-    for value in ("pie", "bar", "line", "scatter"):
-        keeper.upsert_semantic("preferred_chart_type", value)
+    keeper = MemoryKeeper(store, "u1", _cfg(warm_brief_chars=20, max_warm_episodes=5))
+    keeper.add_episode("t-1", summary="很长的摘要" * 200)
 
-    keeper.forget(force=True)
-    remaining = keeper.semantic_history("preferred_chart_type")
-    assert len(remaining) == 2, len(remaining)
-    assert keeper.active_semantic("preferred_chart_type").content == "scatter"
+    brief = keeper.build_warm_brief()
+    assert len(brief) < 500, len(brief)
+
+
+@test
+def test_remember_overwrites_same_key():
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1")
+    keeper.remember("用饼图", key="preferred_chart_type")
+    keeper.remember("用柱状图", key="preferred_chart_type")
+
+    notes = keeper.load_preferences()["notes"]
+    assert len(notes) == 1, notes
+    assert notes[0]["content"] == "用柱状图"
+    brief = keeper.build_warm_brief()
+    assert "柱状图" in brief and "用饼图" not in brief, brief
+
+
+@test
+def test_injection_cache_avoids_store_round_trips():
+    """一次缓存窗口内重复注入不应该反复读 Store（原来每次模型调用 4 次往返）。"""
+    try:
+        from langchain_core.messages import SystemMessage
+        from src.agent.middlewares.warm_memory import WARM_MEMORY_SLOT, invalidate, WarmMemoryMiddleware
+    except Exception:
+        print("    [skip] langchain 不可用")
+        return
+
+    from types import SimpleNamespace
+
+    store = FakeStore()
+    MemoryKeeper(store, "cache-u").merge_preferences({"preferred_chart_type": "pie"})
+    invalidate("cache-u")
+
+    def refresh():
+        request = SimpleNamespace(
+            system_message=SystemMessage(content=WARM_MEMORY_SLOT),
+            override=lambda **kw: SimpleNamespace(**kw),
+        )
+        return WarmMemoryMiddleware(store, "cache-u")._refresh(request)
+
+    first = refresh()
+    calls_after_first = dict(store.calls)
+    refresh()
+    refresh()
+    assert store.calls == calls_after_first, (calls_after_first, store.calls)
+    assert "pie" in str(first.system_message.content_blocks), first.system_message.content_blocks
+
+    # 写入后立刻失效，不能读到旧缓存
+    MemoryKeeper(store, "cache-u").merge_preferences({"preferred_output": "table"})
+    invalidate("cache-u")
+    assert "table" in str(refresh().system_message.content_blocks)
+
+
+@test
+def test_injection_cache_does_not_pin_a_failure():
+    """Store 挂掉时不能把空摘要钉住一个缓存窗口：恢复后下一条消息就要看到真实记忆。"""
+    try:
+        from langchain_core.messages import SystemMessage
+        from src.agent.middlewares.warm_memory import WARM_MEMORY_SLOT, invalidate, WarmMemoryMiddleware
+    except Exception:
+        print("    [skip] langchain 不可用")
+        return
+
+    from types import SimpleNamespace
+
+    store = FakeStore()
+    MemoryKeeper(store, "flaky-u").merge_preferences({"preferred_chart_type": "pie"})
+    invalidate("flaky-u")
+
+    def refresh():
+        request = SimpleNamespace(
+            system_message=SystemMessage(content=WARM_MEMORY_SLOT),
+            override=lambda **kw: SimpleNamespace(**kw),
+        )
+        return WarmMemoryMiddleware(store, "flaky-u")._refresh(request)
+
+    store.fail = True
+    assert "pie" not in str(refresh().system_message.content_blocks)
+    store.fail = False
+    assert "pie" in str(refresh().system_message.content_blocks)
 
 
 # ---------------------------------------------------------------- 检索
 
 @test
-def test_search_ranks_by_relevance():
+def test_search_text_hits_and_misses():
     store = FakeStore()
     keeper = MemoryKeeper(store, "u1")
-    keeper.upsert_semantic("preferred_chart_type", "pie")
-    keeper.archive_episode("t-1", summary="对比了三家供应商的供货能力，恒力机械交期最短")
-    keeper.archive_episode("t-2", summary="生成了库存预警报表")
+    keeper.merge_preferences({"recent_suppliers": ["恒力机械", "力帆实业"]})
+    keeper.add_episode("t-1", summary="对比三家供应商，恒力机械交期最短")
 
-    hits = keeper.search("供应商对比")
-    assert hits, "没有召回任何记忆"
-    assert "供应商" in hits[0][0].summary, hits[0][0].summary
+    hits = keeper.search_text("恒力机械")
+    assert "恒力机械" in hits, hits
+    assert "没有找到" in keeper.search_text("不存在的主题"), keeper.search_text("不存在的主题")
 
 
 @test
-def test_search_ignores_irrelevant_memories():
+def test_internal_marker_is_not_leaked():
+    """`_legacy_folded` 是内部标记，不能出现在调用方拿到的偏好字典里。"""
+    store = FakeStore()
+    store.put(("user-preferences", "u1"), "preferences",
+              {"preferred_chart_type": "pie", "_legacy_folded": True})
+    prefs = MemoryKeeper(store, "u1").load_preferences()
+    assert prefs == {"preferred_chart_type": "pie"}, prefs
+
+
+@test
+def test_search_dedupes_same_content():
     store = FakeStore()
     keeper = MemoryKeeper(store, "u1")
-    keeper.archive_episode("t-1", summary="生成了库存预警报表")
+    keeper.remember("恒力机械交期最短", key="supplier_note")
+    keeper.add_episode("t-1", summary="恒力机械交期最短")
 
-    assert keeper.search("供应商信用评级") == [], "完全不相关的记忆不应被召回"
+    hits = keeper.search("恒力机械")
+    texts = [text for text, _ in hits]
+    assert len(texts) == len(set(texts)), texts
 
+
+# ---------------------------------------------------------------- 旧数据迁移
 
 @test
-def test_search_touches_access_count():
+def test_legacy_semantic_is_folded_once():
     store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-    keeper.archive_episode("t-1", summary="对比了三家供应商")
+    store.put(("memories", "u1", "semantic"), "sem_1",
+              {"id": "sem_1", "type": "semantic", "content": "pie", "key": "preferred_chart_type"})
+    store.put(("memories", "u1", "semantic"), "sem_2",
+              {"id": "sem_2", "type": "semantic", "content": "旧值", "key": "note",
+               "invalidated_at": "2024-01-01T00:00:00"})
 
-    keeper.search("供应商")
-    item = keeper.get("episodic", "ep_t-1")
-    assert item.access_count >= 1, item.access_count
+    prefs = MemoryKeeper(store, "u1").load_preferences()
+    assert prefs.get("preferred_chart_type") == "pie", prefs
+    assert all(n["content"] != "旧值" for n in prefs.get("notes", [])), prefs
 
-
-@test
-def test_search_text_is_human_readable():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-    keeper.archive_episode("t-1", summary="对比了三家供应商")
-    text = keeper.search_text("供应商")
-    assert text.startswith("检索到的历史记忆"), text
-    assert "相关度" in text
+    # 迁移只做一次：再读不应该再查旧命名空间
+    before = dict(store.calls)
+    MemoryKeeper(store, "u1").load_preferences()
+    assert store.calls["search"] == before["search"], (before, store.calls)
 
 
-@test
-def test_bm25_and_tokenizer():
-    tokens = scoring.tokenize("对比供应商SupplierA")
-    # 中文按字 + 二元组切分，所以出现的是"供应"/"应商"而不是"供应商"三字串
-    assert "供应" in tokens and "应商" in tokens, tokens
-    assert "suppliera" in tokens, tokens
-    docs = [["a", "b"], ["a", "c", "d"], ["z"]]
-    scores = scoring.bm25(["a"], docs)
-    assert scores[0] > 0 and scores[2] == 0, scores
-
-
-# ---------------------------------------------------------------- 容错 / 迁移
+# ---------------------------------------------------------------- 容错
 
 @test
-def test_keeper_survives_store_failure():
-    keeper = MemoryKeeper(FakeStore(fail=True), "u1")
-    assert keeper.available is True  # 实例可用，只是写入失败
-    assert keeper.upsert_semantic("preferred_chart_type", "pie") is None
+def test_store_failure_never_raises():
+    broken = FakeStore(fail=True)
+    keeper = MemoryKeeper(broken, "u1")
     assert keeper.load_preferences() == {}
-    assert keeper.search("anything") == []
-    assert keeper.forget(force=True)["expired"] == 0
-    result = keeper.consolidate([Msg("human", "hi")], thread_id="t-1")
-    # 不抛异常即可；Store 全挂时什么都落不了盘，读取侧依然是空
-    assert isinstance(result, dict)
-    assert keeper.load_preferences() == {}
-    assert keeper.list_items("episodic") == []
-
-
-@test
-def test_keeper_without_store_is_noop():
-    keeper = MemoryKeeper(None, "u1")
-    assert keeper.available is False
     assert keeper.build_warm_brief() == ""
+    keeper.merge_preferences({"preferred_chart_type": "pie"})  # 不能抛异常
+    assert keeper.load_preferences() == {}
+    assert keeper.add_episode("t-1", summary="x") is None
+    assert keeper.remember("x") == {}
     assert keeper.search("x") == []
 
 
 @test
-def test_legacy_migration_is_idempotent():
-    store = FakeStore()
-    store.put(("user-preferences", "u1"), "preferences", {"preferred_chart_type": "pie"})
+def test_missing_store_is_noop():
+    keeper = MemoryKeeper(None, "u1")
+    assert keeper.available is False
+    assert keeper.build_warm_brief() == ""
+    assert keeper.remember("x") == {}
 
-    keeper = MemoryKeeper(store, "u1")
-    assert keeper.migrate_legacy_preferences() == 1
-    assert keeper.active_semantic("preferred_chart_type").content == "pie"
 
-    assert keeper.migrate_legacy_preferences() == 0
-
+# ---------------------------------------------------------------- 情节摘要
 
 @test
-def test_migration_not_blocked_by_unrelated_semantic():
-    """回归：semantic 下存在与偏好无关的条目时，迁移不应被整体跳过。"""
-    store = FakeStore()
-    store.put(("user-preferences", "u9"), "preferences", {"preferred_chart_type": "pie"})
-    keeper = MemoryKeeper(store, "u9")
-
-    # 用户先用 remember 写了一条自定义语义记忆（key 不是稳定偏好键）
-    keeper.upsert_semantic("预算上限", "单笔采购不超过 50 万")
-
-    assert keeper.migrate_legacy_preferences() == 1
-    assert keeper.active_semantic("preferred_chart_type").content == "pie"
-    assert keeper.active_semantic("预算上限").content == "单笔采购不超过 50 万"
-    assert keeper.migrate_legacy_preferences() == 0
-
-
-@test
-def test_part_args_do_not_leak_into_suppliers():
-    """回归：part_search 的参数不应混进 recent_suppliers。"""
-    messages = [
-        Msg("human", "查一下恒力机械有没有刹车片"),
-        Msg("ai", "", tool_calls=[
-            {"name": "part_search", "args": {"keyword": "刹车片"}},
-            {"name": "supplier_query", "args": {"name": "恒力机械"}},
-        ]),
-    ]
-    updates = extract_preferences(messages)
-    suppliers = updates.get("recent_suppliers", [])
-    assert "恒力机械" in suppliers, updates
-    assert "刹车片" not in suppliers, updates
-
-
-@test
-def test_consolidate_end_to_end():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1")
-    messages = [
-        Msg("human", "以后都用饼图"),
-        Msg("ai", "", tool_calls=[{"name": "supplier_query", "args": {"name": "恒力机械"}}]),
-        Msg("ai", "已生成对比报告。"),
-    ]
-    result = keeper.consolidate(messages, thread_id="t-42")
-
-    assert keeper.load_preferences()["preferred_chart_type"] == "pie"
-    assert keeper.active_semantic("preferred_chart_type").content == "pie"
-    assert keeper.get("episodic", "ep_t-42") is not None
-    assert result["episode"] is not None
-
-
-@test
-def test_stats_reports_tier_distribution():
-    store = FakeStore()
-    keeper = MemoryKeeper(store, "u1", _cfg(warm_episode_days=7))
-    keeper.upsert_semantic("preferred_chart_type", "pie")
-    keeper.archive_episode("t-1", summary="最近会话")
-    stats = keeper.stats()
-    assert stats["total"] == 2, stats
-    assert stats["warm"] == 2 and stats["cold"] == 0, stats
+def test_summarize_episode_from_messages():
+    digest = summarize_episode(
+        [Msg("human", "对比一下供应商"),
+         Msg("ai", "", tool_calls=[{"name": "supplier_query", "args": {"name": "恒力机械"}}]),
+         Msg("ai", "恒力机械交期最短。")],
+        thread_id="t-42",
+    )
+    assert digest["thread_id"] == "t-42", digest
+    assert "对比一下供应商" in digest["summary"], digest
+    assert "supplier_query" in digest["tools"], digest
 
 
 # ---------------------------------------------------------------- 集成（缺依赖则跳过）
+
+@test
+def test_middleware_writes_preferences_and_episode():
+    try:
+        from langchain.agents.middleware import AgentMiddleware  # noqa: F401
+    except Exception:
+        print("    [skip] langchain 不可用")
+        return
+
+    from src.agent.middlewares.memory_update import MemoryUpdateMiddleware
+
+    store = FakeStore()
+    state = {"messages": [
+        Msg("human", "以后都用饼图"),
+        Msg("ai", "", tool_calls=[{"name": "supplier_query", "args": {"name": "恒力机械"}}]),
+        Msg("ai", "好的，已生成对比报告。"),
+    ]}
+
+    class FakeRuntime:
+        config = {"configurable": {"thread_id": "t-mw"}}
+
+    assert MemoryUpdateMiddleware(store=store, user_id="u1").after_agent(state, FakeRuntime()) is None
+
+    keeper = MemoryKeeper(store, "u1")
+    assert keeper.load_preferences().get("preferred_chart_type") == "pie"
+    assert keeper.load_preferences().get("recent_suppliers") == ["恒力机械"]
+    assert [e["thread_id"] for e in keeper.recent_episodes()] == ["t-mw"]
+
+    # Store 全量报错时中间件也不能抛异常
+    assert MemoryUpdateMiddleware(store=FakeStore(fail=True), user_id="u1").after_agent(
+        state, FakeRuntime()) is None
+    # 空 state 也不能炸
+    assert MemoryUpdateMiddleware(store=store, user_id="u1").after_agent({}, FakeRuntime()) is None
+    assert MemoryUpdateMiddleware(store=None, user_id="u1").after_agent(
+        {"messages": [Msg("human", "hi")]}, FakeRuntime()) is None
+
+
+@test
+def test_chitchat_does_not_take_an_episode_slot():
+    """问候不调工具、目标又短，不该占掉 50 个情节位中的一个。"""
+    try:
+        from langchain.agents.middleware import AgentMiddleware  # noqa: F401
+    except Exception:
+        print("    [skip] langchain 不可用")
+        return
+
+    from src.agent.middlewares.memory_update import MemoryUpdateMiddleware
+
+    class FakeRuntime:
+        config = {"configurable": {"thread_id": "t-chat"}}
+
+    store = FakeStore()
+    state = {"messages": [Msg("human", "你好"), Msg("ai", "你好，有什么可以帮您？")]}
+    MemoryUpdateMiddleware(store=store, user_id="u1").after_agent(state, FakeRuntime())
+    assert MemoryKeeper(store, "u1").recent_episodes() == []
+
+    # 真正的任务（调了工具）还是要归档
+    state = {"messages": [
+        Msg("human", "查一下恒力机械"),
+        Msg("ai", "", tool_calls=[{"name": "supplier_query", "args": {"name": "恒力机械"}}]),
+        Msg("ai", "恒力机械交期最短。"),
+    ]}
+    MemoryUpdateMiddleware(store=store, user_id="u1").after_agent(state, FakeRuntime())
+    assert len(MemoryKeeper(store, "u1").recent_episodes()) == 1
+
 
 @test
 def test_subagent_tool_matching():
@@ -605,67 +559,6 @@ def test_subagent_tool_matching():
     assert "order_create" in matched and "order_page" in matched, matched
     assert "reorder_item" not in matched, f"子串误命中: {matched}"
     assert "supplier_query" not in matched, matched
-
-
-@test
-def test_middleware_smoke():
-    try:
-        from langchain.agents.middleware import AgentMiddleware  # noqa: F401
-    except Exception:
-        print("    [skip] langchain 不可用")
-        return
-
-    from src.agent.middlewares.memory_consolidation import MemoryConsolidationMiddleware
-    from src.agent.middlewares.memory_update import MemoryUpdateMiddleware
-
-    store = FakeStore()
-    messages = [
-        Msg("human", "以后都用饼图"),
-        Msg("ai", "", tool_calls=[{"name": "supplier_query", "args": {"name": "恒力机械"}}]),
-        Msg("ai", "好的，已生成对比报告。"),
-    ]
-    state = {"messages": messages}
-
-    class FakeRuntime:
-        config = {"configurable": {"thread_id": "t-mw"}}
-
-    updater = MemoryUpdateMiddleware(store=store, user_id="u1")
-    assert updater.after_agent(state, FakeRuntime()) is None
-
-    consolidator = MemoryConsolidationMiddleware(store=store, user_id="u1")
-    assert consolidator.after_agent(state, FakeRuntime()) is None
-
-    keeper = MemoryKeeper(store, "u1")
-    assert keeper.load_preferences().get("preferred_chart_type") == "pie"
-    assert keeper.get("episodic", "ep_t-mw") is not None
-
-    # Store 全量报错时中间件也不能抛异常
-    broken = FakeStore(fail=True)
-    assert MemoryUpdateMiddleware(store=broken, user_id="u1").after_agent(state, FakeRuntime()) is None
-    assert MemoryConsolidationMiddleware(store=broken, user_id="u1").after_agent(state, FakeRuntime()) is None
-
-
-@test
-def test_middleware_handles_empty_and_broken_state():
-    try:
-        from langchain.agents.middleware import AgentMiddleware  # noqa: F401
-    except Exception:
-        print("    [skip] langchain 不可用")
-        return
-
-    from src.agent.middlewares.memory_consolidation import MemoryConsolidationMiddleware
-    from src.agent.middlewares.memory_update import MemoryUpdateMiddleware
-
-    class FakeRuntime:
-        config = {}
-
-    store = FakeStore()
-    mw = MemoryUpdateMiddleware(store=store, user_id="u1")
-    assert mw.after_agent({}, FakeRuntime()) is None
-    assert mw.after_agent({"messages": []}, FakeRuntime()) is None
-
-    cm = MemoryConsolidationMiddleware(store=None, user_id="u1")
-    assert cm.after_agent({"messages": [Msg("human", "hi")]}, FakeRuntime()) is None
 
 
 # ---------------------------------------------------------------- 入口

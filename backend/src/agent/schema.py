@@ -38,7 +38,7 @@ class ProcurementContext(BaseModel):
     username: str = Field(default="用户", description="用户名")
     preferences: dict = Field(default_factory=dict, description="用户偏好字典")
     warm_memory: str = Field(
-        default="", description="WARM 层记忆摘要（语义记忆 + 近期情节），注入系统提示词"
+        default="", description="用户记忆摘要（偏好 + 近期情节），注入系统提示词"
     )
     session_start: str = Field(default_factory=lambda: datetime.now().isoformat())
 

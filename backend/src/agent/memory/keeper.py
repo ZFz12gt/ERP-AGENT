@@ -1,29 +1,21 @@
 """记忆读写门面（MemoryKeeper）。
 
-所有记忆的**唯一写入口**。中间件、工具、应用代码都只通过它操作记忆，
-这样"读改写合并""冲突消解""遗忘"这些规则只有一份实现，不会出现两个
-写入方互相覆盖（这正是 P0 要修的那个 Bug 的根因）。
+每位用户只有两个 Store 文档：
+    preferences  稳定偏好 + 最近提问/供应商 + remember 写的备注
+    episode      每条会话一条摘要
 
-对 Store 的要求只有四个方法：``get/put/search/delete``，
-所以既能接 ``MongoDBStore``，也能在测试里接一个纯内存的假 Store。
+对外只依赖 Store 的 get/put/search/delete，测试可用内存假 Store。
 """
 from __future__ import annotations
 
-import json
-import time
+import re
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import namespaces as ns
-from . import scoring
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .types import (
-    COLD, EPISODIC, PROCEDURAL, SEMANTIC, WARM,
-    MemoryItem, new_id, now_iso,
-)
 
-# 只有这些"稳定偏好"会进语义记忆并做冲突追踪；
-# recent_* 属于易变信息，只留在 WARM 投影里，避免每轮都产生一条新版本。
+# 会进偏好字典并注入 system_prompt 的稳定偏好。
 STABLE_PREFERENCE_KEYS = (
     "preferred_chart_type",
     "preferred_output",
@@ -38,10 +30,14 @@ _PREFERENCE_LABELS = {
     "preferred_language": "回复语言偏好",
 }
 
+NOTES_KEY = "notes"
+NOTES_LIMIT = 20
+_LEGACY_FLAG = "_legacy_folded"
 
-def _slug(text: str, limit: int = 48) -> str:
-    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (text or ""))
-    return safe[:limit].strip("_") or "item"
+
+def now_iso() -> str:
+    # 微秒级：同一秒内连续写入多条时要能排序（淘汰最旧靠它）
+    return datetime.now().isoformat(timespec="microseconds")
 
 
 def _clip(text: str, limit: int) -> str:
@@ -58,316 +54,71 @@ def _merge_value(old: Any, new: Any, cap: int) -> Any:
         for value in list(new if isinstance(new, list) else [new]) + list(
             old if isinstance(old, list) else [old]
         ):
-            if value not in merged:
+            if value and value not in merged:
                 merged.append(value)
         return merged[:cap]
     return new
 
 
-# 遗忘扫描的节流状态：**按 user_id 模块级共享**。
-# 之所以不放实例上：中间件/工具每次请求都会 new 一个 MemoryKeeper，
-# 实例级的 _last_sweep 每次都归零，节流完全失效，导致每轮对话结束
-# 都触发一次全量扫描（3 个 namespace 各 list 一遍）。
-_LAST_SWEEP: Dict[str, float] = {}
-
-
-def reset_sweep_state() -> None:
-    """清空节流状态（测试用）。"""
-    _LAST_SWEEP.clear()
+def _entry_value(entry: Any) -> Any:
+    return getattr(entry, "value", None)
 
 
 class MemoryKeeper:
-    """一位用户的记忆管家。"""
+    """一位用户的记忆管家。中间件、工具都只通过它读写记忆。"""
 
     def __init__(self, store: Any, user_id: str, config: Optional[MemoryConfig] = None):
         self._store = store
         self.user_id = user_id or "default_user"
         self.config = config or DEFAULT_MEMORY_CONFIG
-
-    # ============================================================
-    # 基础读写
-    # ============================================================
+        # Store 异常被吞掉了（不能打断对话），这个标记告诉调用方结果不可信。
+        self.degraded = False
 
     @property
     def available(self) -> bool:
         return self._store is not None
 
-    def namespace(self, memory_type: str) -> Tuple[str, str, str]:
-        return ns.type_ns(self.user_id, memory_type)
-
-    def put(self, item: MemoryItem) -> Optional[MemoryItem]:
-        if not self.available or item is None:
-            return None
-        item.updated_at = now_iso()
-        try:
-            self._store.put(self.namespace(item.type), item.store_key, item.to_dict())
-        except Exception:
-            return None
-        return item
-
-    def get(self, memory_type: str, key: str) -> Optional[MemoryItem]:
-        if not self.available:
-            return None
-        try:
-            raw = self._store.get(self.namespace(memory_type), key)
-        except Exception:
-            return None
-        value = getattr(raw, "value", None)
-        return MemoryItem.from_dict(value) if isinstance(value, dict) else None
-
-    def delete(self, item: MemoryItem) -> None:
-        if not self.available or item is None:
-            return
-        try:
-            self._store.delete(self.namespace(item.type), item.store_key)
-        except Exception:
-            pass
-
-    def list_items(self, memory_type: str, limit: int = 500) -> List[MemoryItem]:
-        """列出某个类型下的全部记忆（脏数据自动忽略）。"""
-        if not self.available:
-            return []
-        try:
-            raw = self._store.search(self.namespace(memory_type), limit=limit)
-        except TypeError:
-            try:
-                raw = self._store.search(self.namespace(memory_type))
-            except Exception:
-                return []
-        except Exception:
-            return []
-
-        items: List[MemoryItem] = []
-        for entry in raw or []:
-            value = getattr(entry, "value", None)
-            item = MemoryItem.from_dict(value)
-            if item is not None:
-                items.append(item)
-        return items
-
-    def all_items(self, limit: int = 500) -> List[MemoryItem]:
-        items: List[MemoryItem] = []
-        for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
-            items.extend(self.list_items(memory_type, limit=limit))
-        return items
-
     # ============================================================
-    # 语义记忆：写入即冲突消解（双时态）
-    # ============================================================
-
-    def upsert_semantic(
-        self,
-        key: str,
-        content: str,
-        *,
-        summary: str = "",
-        confidence: float = 0.7,
-        evidence: str = "",
-        source: Optional[dict] = None,
-    ) -> Optional[MemoryItem]:
-        """写入一条语义记忆。
-
-        同 key 的旧值不会被删除，而是被标记 ``invalidated_at`` 沉入 COLD，
-        新值成为 WARM 里唯一有效版本——用户"改口"时历史仍可追溯。
-        """
-        if not self.available or not key:
-            return None
-
-        current = self.active_semantic(key)
-        if current is not None and current.content == content:
-            current.touch()
-            return self.put(current)
-
-        if current is not None:
-            replacement = MemoryItem(
-                id=new_id("sem"),
-                type=SEMANTIC,
-                content=content,
-                summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
-                key=key,
-                tags=["preference", key],
-                source=source or {},
-                confidence=confidence,
-                evidence=evidence,
-                # 默认 None（不过期，靠「被取代」失效）；设置
-                # MEMORY_SEMANTIC_TTL_DAYS 后才限制寿命。此前该配置无消费者，
-                # 用户设了也不会生效。
-                ttl_days=self.config.semantic_ttl_days,
-            )
-            current.invalidate(by=replacement.id)
-            self.put(current)
-        else:
-            replacement = MemoryItem(
-                id=new_id("sem"),
-                type=SEMANTIC,
-                content=content,
-                summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
-                key=key,
-                tags=["preference", key],
-                source=source or {},
-                confidence=confidence,
-                evidence=evidence,
-                ttl_days=self.config.semantic_ttl_days,
-            )
-        return self.put(replacement)
-
-    def active_semantic(self, key: str, now: Optional[datetime] = None) -> Optional[MemoryItem]:
-        """取出某个 key 当前有效的那一条（同 key 有多条时取最新的）。"""
-        candidates = [
-            item for item in self.list_items(SEMANTIC)
-            if item.key == key and item.is_valid(now)
-        ]
-        if not candidates:
-            return None
-        candidates.sort(key=lambda i: i.created_at, reverse=True)
-        return candidates[0]
-
-    def semantic_history(self, key: str) -> List[MemoryItem]:
-        items = [i for i in self.list_items(SEMANTIC) if i.key == key]
-        items.sort(key=lambda i: i.created_at, reverse=True)
-        return items
-
-    # ============================================================
-    # 情节记忆：一次会话一条，按 thread_id 幂等
-    # ============================================================
-
-    def archive_episode(
-        self,
-        thread_id: str,
-        *,
-        goal: str = "",
-        summary: str = "",
-        task_type: str = "general",
-        tags: Optional[Sequence[str]] = None,
-        tools: Optional[Sequence[str]] = None,
-        source: Optional[dict] = None,
-    ) -> Optional[MemoryItem]:
-        if not self.available or not thread_id:
-            return None
-
-        item_id = f"ep_{thread_id}"
-        existing = self.get(EPISODIC, item_id)
-        ttl = self.config.episode_ttl_days
-
-        if existing is not None:
-            existing.summary = summary or existing.summary
-            existing.content = summary or existing.content
-            existing.tags = sorted(set(list(existing.tags) + list(tags or [])))
-            existing.source = source or existing.source
-            existing.ttl_days = ttl
-            return self.put(existing)
-
-        item = MemoryItem(
-            id=item_id,
-            type=EPISODIC,
-            content=summary or goal or "（无摘要）",
-            summary=_clip(summary or goal, self.config.episode_summary_chars),
-            key=thread_id,
-            tags=sorted(set(["episode", task_type] + list(tags or []))),
-            source=source or {},
-            confidence=0.8,
-            ttl_days=ttl,
-        )
-        return self.put(item)
-
-    def recent_episodes(self, days: Optional[int] = None,
-                        now: Optional[datetime] = None) -> List[MemoryItem]:
-        limit_days = self.config.warm_episode_days if days is None else days
-        now_dt = now or datetime.now()
-        items = [
-            i for i in self.list_items(EPISODIC)
-            if i.is_valid(now_dt) and i.age_days(now_dt) <= limit_days
-        ]
-        items.sort(key=lambda i: i.created_at, reverse=True)
-        return items
-
-    # ============================================================
-    # 程序记忆
-    # ============================================================
-
-    def upsert_procedural(
-        self,
-        key: str,
-        content: str,
-        *,
-        summary: str = "",
-        tags: Optional[Sequence[str]] = None,
-        confidence: float = 0.6,
-        source: Optional[dict] = None,
-    ) -> Optional[MemoryItem]:
-        if not self.available or not key:
-            return None
-        item_id = f"rule_{_slug(key)}"
-        existing = self.get(PROCEDURAL, item_id)
-        if existing is not None:
-            if existing.content == content:
-                existing.touch()
-                return self.put(existing)
-            existing.content = content
-            existing.summary = summary or _clip(content, 120)
-            existing.tags = sorted(set(list(existing.tags) + list(tags or [])))
-            existing.confidence = confidence
-            existing.source = source or existing.source
-            return self.put(existing)
-
-        item = MemoryItem(
-            id=item_id,
-            type=PROCEDURAL,
-            content=content,
-            summary=summary or _clip(content, 120),
-            key=key,
-            tags=sorted(set(["rule"] + list(tags or []))),
-            source=source or {},
-            confidence=confidence,
-            ttl_days=self.config.procedural_ttl_days,
-        )
-        return self.put(item)
-
-    # ============================================================
-    # WARM 投影（给 system_prompt 用）
+    # 偏好字典
     # ============================================================
 
     def load_preferences(self) -> Dict[str, Any]:
-        """读取 WARM 投影里的偏好字典（旧命名空间，语义已改为投影/缓存）。"""
+        """读偏好字典。旧三层记忆的语义条目会被折进 ``notes``（只做一次）。"""
         if not self.available:
             return {}
         try:
-            raw = self._store.get(
-                ns.legacy_preferences_ns(self.user_id), ns.LEGACY_PREFERENCES_KEY
-            )
+            raw = self._store.get(ns.preferences_ns(self.user_id), ns.PREFERENCES_KEY)
         except Exception:
+            self.degraded = True
             return {}
-        value = getattr(raw, "value", None)
-        return dict(value) if isinstance(value, dict) else {}
+        value = _entry_value(raw)
+        prefs = dict(value) if isinstance(value, dict) else {}
+        if not prefs.get(_LEGACY_FLAG):
+            prefs = self._fold_legacy_semantic(prefs)
+        # 内部标记不外泄。
+        prefs.pop(_LEGACY_FLAG, None)
+        return prefs
 
-    def save_preferences(self, preferences: Dict[str, Any]) -> None:
+    def save_preferences(self, preferences: Dict[str, Any]) -> bool:
         if not self.available:
-            return
+            return False
+        payload = {k: v for k, v in dict(preferences or {}).items() if k != _LEGACY_FLAG}
+        payload[_LEGACY_FLAG] = True
         try:
-            self._store.put(
-                ns.legacy_preferences_ns(self.user_id),
-                ns.LEGACY_PREFERENCES_KEY,
-                dict(preferences or {}),
-            )
+            self._store.put(ns.preferences_ns(self.user_id), ns.PREFERENCES_KEY, payload)
         except Exception:
-            pass
+            return False
+        return True
 
-    def merge_preferences(
-        self,
-        updates: Dict[str, Any],
-        *,
-        source: Optional[dict] = None,
-    ) -> Dict[str, Any]:
-        """合并偏好增量。
-
-        这里是 P0 里"整键覆盖导致旧字段丢失"那个 Bug 的修复点：
-        先读、再合并、最后整体写回，而不是拿增量直接覆盖。
-        """
+    def merge_preferences(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        """合并偏好增量：先读、再合并、最后整体写回（不能拿增量直接覆盖）。"""
         if not self.available or not updates:
             return self.load_preferences()
 
         merged = self.load_preferences()
         for field, value in updates.items():
+            if field == NOTES_KEY:
+                continue
             cap = (
                 self.config.max_recent_suppliers
                 if field == "recent_suppliers"
@@ -377,237 +128,262 @@ class MemoryKeeper:
             )
             merged[field] = _merge_value(merged.get(field), value, cap)
         self.save_preferences(merged)
-
-        for field in STABLE_PREFERENCE_KEYS:
-            if field in updates:
-                self.upsert_semantic(
-                    field,
-                    str(merged[field]),
-                    confidence=0.8,
-                    evidence=str(updates[field]),
-                    source=source or {},
-                )
         return merged
 
+    # ============================================================
+    # 显式写入（remember 工具）
+    # ============================================================
+
+    def remember(self, content: str, key: str = "", kind: str = "semantic") -> Dict[str, Any]:
+        """把一条内容写进偏好字典的 ``notes``；同一 ``key`` 覆盖旧值。"""
+        content = (content or "").strip()
+        if not self.available or not content:
+            return {}
+
+        key = (key or "").strip() or _slug(content)
+        prefs = self.load_preferences()
+        notes = [n for n in (prefs.get(NOTES_KEY) or []) if isinstance(n, dict)]
+        notes = [n for n in notes if n.get("key") != key]
+        notes.insert(0, {
+            "key": key,
+            "content": content,
+            "kind": kind or "semantic",
+            "created_at": now_iso(),
+        })
+        prefs[NOTES_KEY] = notes[:NOTES_LIMIT]
+        # 稳定偏好 key 同时落到顶层字段，注入时不依赖 notes
+        if key in STABLE_PREFERENCE_KEYS:
+            prefs[key] = content
+        if not self.save_preferences(prefs):
+            return {}
+        return {"key": key, "content": content}
+
+    # ============================================================
+    # 情节摘要
+    # ============================================================
+
+    def add_episode(
+        self,
+        thread_id: str,
+        *,
+        goal: str = "",
+        summary: str = "",
+        task_type: str = "general",
+        tags: Optional[Sequence[str]] = None,
+        tools: Optional[Sequence[str]] = None,
+    ) -> Optional[dict]:
+        """同一 thread 幂等写入一条情节摘要；条数超过上限时淘汰最旧的。"""
+        if not self.available or not thread_id:
+            return None
+
+        doc = {
+            "thread_id": thread_id,
+            "goal": _clip(goal, 200),
+            "summary": _clip(summary or goal or "（无摘要）", self.config.episode_summary_chars),
+            "task_type": task_type or "general",
+            "tags": sorted({str(t) for t in (tags or []) if t}),
+            "tools": [str(t) for t in (tools or [])][:20],
+            "updated_at": now_iso(),
+            "created_at": now_iso(),
+        }
+        key = f"{ns.EPISODIC_KEY_PREFIX}{thread_id}"
+        try:
+            existing = _entry_value(self._store.get(ns.episodic_ns(self.user_id), key))
+            if isinstance(existing, dict) and existing.get("created_at"):
+                doc["created_at"] = existing["created_at"]
+            self._store.put(ns.episodic_ns(self.user_id), key, doc)
+        except Exception:
+            return None
+
+        self._trim_episodes()
+        return doc
+
+    def recent_episodes(
+        self,
+        days: Optional[int] = None,
+        now: Optional[datetime] = None,
+    ) -> List[dict]:
+        """按时间倒序返回最近的情节摘要（默认只看注入窗口内的）。"""
+        limit_days = self.config.warm_episode_days if days is None else days
+        return self._episodes(self._episodic_entries(), limit_days, now)
+
+    def all_episodes(self, now: Optional[datetime] = None) -> List[dict]:
+        """全部情节摘要（不按天数过滤），供 read_memory 检索用。"""
+        return self._episodes(self._episodic_entries(), None, now)
+
+    def _episodes(
+        self,
+        entries: List[Any],
+        limit_days: Optional[int],
+        now: Optional[datetime],
+    ) -> List[dict]:
+        now_dt = now or datetime.now()
+        episodes: List[dict] = []
+        for entry in entries:
+            doc = _entry_value(entry)
+            if not isinstance(doc, dict) or not doc.get("summary"):
+                continue
+            age = _age_days(doc.get("created_at"), now_dt)
+            if limit_days is not None and age is not None and age > limit_days:
+                continue
+            episodes.append(doc)
+        episodes.sort(key=lambda d: str(d.get("created_at") or ""), reverse=True)
+        return episodes
+
+    def _episodic_entries(self) -> List[Any]:
+        try:
+            return list(self._store.search(ns.episodic_ns(self.user_id)) or [])
+        except Exception:
+            self.degraded = True
+            return []
+
+    def _trim_episodes(self) -> None:
+        """超过 max_episodes 时删最旧的（替代原来的遗忘扫描）。"""
+        entries = self._episodic_entries()
+        if len(entries) <= self.config.max_episodes:
+            return
+        dated: List[Tuple[str, Any]] = [
+            (str((_entry_value(e) or {}).get("created_at") or ""), e) for e in entries
+        ]
+        dated.sort(key=lambda pair: pair[0], reverse=True)
+        for _, entry in dated[self.config.max_episodes:]:
+            try:
+                self._store.delete(ns.episodic_ns(self.user_id), getattr(entry, "key", ""))
+            except Exception:
+                pass
+
+    # ============================================================
+    # 注入（system_prompt 段落）
+    # ============================================================
+
     def build_warm_brief(self, now: Optional[datetime] = None) -> str:
-        """生成注入 system_prompt 的 WARM 摘要（体积小、只放高信号内容）。"""
+        """生成注入 system_prompt 的记忆段落（只放高信号内容，体积有界）。"""
         if not self.available:
             return ""
+        prefs = self.load_preferences()
         lines: List[str] = []
 
-        semantic = [i for i in self.list_items(SEMANTIC) if i.is_valid(now)]
-        seen = set()
-        semantic.sort(key=lambda i: i.created_at, reverse=True)
-        for item in semantic:
-            if item.key in seen:
+        for key in STABLE_PREFERENCE_KEYS:
+            value = prefs.get(key)
+            if value:
+                lines.append(f"- {_PREFERENCE_LABELS.get(key, key)}：{value}")
+
+        for note in prefs.get(NOTES_KEY) or []:
+            if len([l for l in lines if l.startswith("- 记住的")]) >= 3:
+                break
+            if not isinstance(note, dict) or not note.get("content"):
                 continue
-            seen.add(item.key)
-            label = _PREFERENCE_LABELS.get(item.key, item.key)
-            lines.append(f"- {label}：{item.content}")
+            if note.get("key") in STABLE_PREFERENCE_KEYS:
+                continue  # 已经作为稳定偏好注入过了，不重复
+            lines.append(
+                f"- 记住的{note.get('key') or '备注'}："
+                f"{_clip(str(note['content']), self.config.warm_brief_chars)}"
+            )
 
         for episode in self.recent_episodes(now=now)[: self.config.max_warm_episodes]:
             lines.append(
-                f"- 近期任务：{_clip(episode.summary, self.config.warm_brief_chars)}"
+                f"- 近期任务：{_clip(episode.get('summary', ''), self.config.warm_brief_chars)}"
             )
-
         return "\n".join(lines)
 
     # ============================================================
-    # COLD 检索
+    # 按需检索（read_memory 工具）
     # ============================================================
 
-    def search(
-        self,
-        query: str,
-        *,
-        k: Optional[int] = None,
-        types: Optional[Iterable[str]] = None,
-        now: Optional[datetime] = None,
-        touch: bool = True,
-    ) -> List[Tuple[MemoryItem, float]]:
-        """COLD 层按需检索：BM25 + 时间衰减 + 频次 + 置信度。"""
+    def search(self, query: str, k: Optional[int] = None) -> List[Tuple[str, float]]:
+        """子串/二元组命中计数，不是 BM25；记忆只有几十条时够用。"""
         if not self.available or not query:
             return []
-        wanted = set(types) if types else {SEMANTIC, EPISODIC, PROCEDURAL}
-        now_dt = now or datetime.now()
-
-        candidates = [
-            item for item in self.all_items()
-            if item.type in wanted and item.is_valid(now_dt)
-        ]
-        if not candidates:
+        grams = _grams(query)
+        if not grams:
             return []
 
-        ranked = scoring.rank(query, candidates, self.config, now_dt)
-        floor = self.config.min_retrieval_score
-        hits = [(item, score) for item, score in ranked if score >= floor]
-        hits = hits[: (k or self.config.retrieval_k)]
+        candidates: List[str] = []
+        prefs = self.load_preferences()
+        for key in STABLE_PREFERENCE_KEYS:
+            if prefs.get(key):
+                candidates.append(f"{_PREFERENCE_LABELS.get(key, key)}：{prefs[key]}")
+        for field in ("recent_queries", "recent_suppliers"):
+            for value in prefs.get(field) or []:
+                candidates.append(str(value))
+        for note in prefs.get(NOTES_KEY) or []:
+            if isinstance(note, dict) and note.get("content"):
+                candidates.append(str(note["content"]))
+        for episode in self.all_episodes():
+            candidates.append(str(episode.get("summary") or ""))
 
-        if touch:
-            for item, _ in hits:
-                item.touch()
-                self.put(item)
-        return hits
+        scored: List[Tuple[str, float]] = []
+        for text in dict.fromkeys(candidates):  # 去重：同一内容可能在偏好和备注里各存一份
+            lowered = text.lower()
+            hits = sum(1 for g in grams if g in lowered)
+            if hits:
+                scored.append((text, hits / len(grams)))
+        scored.sort(key=lambda pair: pair[1], reverse=True)
+        return scored[: (k or self.config.retrieval_k)]
 
-    def search_text(
-        self,
-        query: str,
-        *,
-        k: Optional[int] = None,
-        types: Optional[Iterable[str]] = None,
-    ) -> str:
-        hits = self.search(query, k=k, types=types)
+    def search_text(self, query: str, k: Optional[int] = None) -> str:
+        hits = self.search(query, k=k)
         if not hits:
             return "没有找到相关的历史记忆。"
-        lines = []
-        for index, (item, score) in enumerate(hits, 1):
-            stamp = item.created_at[:10] or "未知时间"
-            lines.append(
-                f"{index}. [{item.type}/{stamp}/相关度 {score:.2f}] {_clip(item.summary or item.content, 200)}"
-            )
+        lines = [f"{i}. {_clip(text, 200)}" for i, (text, _) in enumerate(hits, 1)]
         return "检索到的历史记忆：\n" + "\n".join(lines)
 
     # ============================================================
-    # 整合与遗忘
+    # 旧数据迁移（一次性）
     # ============================================================
 
-    def forget(self, *, force: bool = False, now: Optional[datetime] = None) -> Dict[str, int]:
-        """遗忘扫描：清理过期、超限、超量的记忆。
+    def _fold_legacy_semantic(self, prefs: Dict[str, Any]) -> Dict[str, Any]:
+        """把三层记忆时代 ``memories/<uid>/semantic`` 的有效条目折进偏好字典。
 
-        默认按 ``sweep_interval_seconds`` 节流，不会每轮对话都全量扫。
+        只读一次：折完就打 ``_legacy_folded`` 标记，之后不再访问旧命名空间。
         """
-        stats = {"expired": 0, "history": 0, "overflow": 0}
-        if not self.available:
-            return stats
+        merged = dict(prefs)
+        notes = [n for n in (merged.get(NOTES_KEY) or []) if isinstance(n, dict)]
+        try:
+            entries = list(self._store.search(ns.semantic_ns(self.user_id)) or [])
+        except Exception:
+            entries = []
 
-        if not force:
-            if time.time() - _LAST_SWEEP.get(self.user_id, 0.0) < self.config.sweep_interval_seconds:
-                return stats
-        _LAST_SWEEP[self.user_id] = time.time()
-
-        now_dt = now or datetime.now()
-
-        for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
-            for item in self.list_items(memory_type):
-                if item.is_expired(now_dt):
-                    self.delete(item)
-                    stats["expired"] += 1
-
-        # 语义记忆：同一个 key 只保留最近 N 条历史版本。
-        # 关键约束：**当前生效的那条永远不删**，只淘汰已失效的历史版本；
-        # 否则时间戳并列时可能把新值当成"最旧"误删，用户偏好直接丢失。
-        by_key: Dict[str, List[MemoryItem]] = {}
-        for item in self.list_items(SEMANTIC):
-            if item.key:
-                by_key.setdefault(item.key, []).append(item)
-        for key, items in by_key.items():
-            if len(items) <= self.config.max_semantic_history:
+        for entry in entries:
+            doc = _entry_value(entry)
+            if not isinstance(doc, dict) or doc.get("invalidated_at"):
                 continue
-            active = [i for i in items if not i.is_invalidated()]
-            stale_items = [i for i in items if i.is_invalidated()]
-            stale_items.sort(key=lambda i: (i.created_at, i.updated_at), reverse=True)
-            keep = max(0, self.config.max_semantic_history - len(active))
-            for stale in stale_items[keep:]:
-                self.delete(stale)
-                stats["history"] += 1
-
-        # 情节记忆：超过上限时淘汰最旧的
-        episodes = self.list_items(EPISODIC)
-        if len(episodes) > self.config.max_episodes:
-            episodes.sort(key=lambda i: (i.created_at, i.updated_at), reverse=True)
-            for stale in episodes[self.config.max_episodes:]:
-                self.delete(stale)
-                stats["overflow"] += 1
-
-        return stats
-
-    def consolidate(
-        self,
-        messages: Sequence[Any],
-        *,
-        thread_id: str = "",
-        now: Optional[datetime] = None,
-    ) -> Dict[str, Any]:
-        """一轮会话结束后的整合：抽取偏好 → 归档情节 → 遗忘扫描。"""
-        from .extractor import extract_preferences, summarize_episode
-
-        result: Dict[str, Any] = {"preferences": {}, "episode": None, "forgotten": {}}
-        if not self.available or not messages:
-            return result
-
-        updates = extract_preferences(messages, self.config)
-        if updates:
-            result["preferences"] = self.merge_preferences(
-                updates, source={"thread_id": thread_id}
-            )
-
-        digest = summarize_episode(messages, self.config, thread_id=thread_id)
-        if digest:
-            item = self.archive_episode(
-                thread_id or digest.get("thread_id") or new_id("ep"),
-                goal=digest.get("goal", ""),
-                summary=digest.get("summary", ""),
-                task_type=digest.get("task_type", "general"),
-                tags=digest.get("tags"),
-                tools=digest.get("tools"),
-                source={
-                    "thread_id": thread_id,
-                    "task_type": digest.get("task_type"),
-                    "tools": digest.get("tools", [])[:10],
-                },
-            )
-            result["episode"] = item.to_dict() if item else None
-
-        result["forgotten"] = self.forget(now=now)
-        return result
-
-    # ============================================================
-    # 迁移
-    # ============================================================
-
-    def migrate_legacy_preferences(self) -> int:
-        """把旧命名空间里的偏好补建为语义记忆（幂等，重复调用无副作用）。
-
-        只有当某个**稳定偏好 key** 已经存在时才跳过该 key 的迁移；
-        不能因为 semantic 下有别的条目（比如 remember 写的自定义记忆）
-        就整体放弃——那会让老用户的存量偏好永远迁不过来。
-        """
-        if not self.available:
-            return 0
-        existing_keys = {item.key for item in self.list_items(SEMANTIC)}
-        legacy = self.load_preferences()
-        created = 0
-        for field in STABLE_PREFERENCE_KEYS:
-            if field in existing_keys:
+            content, key = doc.get("content"), str(doc.get("key") or "")
+            if not content:
                 continue
-            if field in legacy and legacy[field]:
-                if self.upsert_semantic(
-                    field, str(legacy[field]), confidence=0.6,
-                    evidence="迁移自历史偏好", source={"migrated": True},
-                ):
-                    created += 1
-        return created
+            if key in STABLE_PREFERENCE_KEYS:
+                merged.setdefault(key, content)
+            if not any(n.get("content") == content for n in notes):
+                notes.append({
+                    "key": key or "legacy",
+                    "content": str(content),
+                    "kind": "semantic",
+                    "created_at": doc.get("created_at") or now_iso(),
+                })
+        if notes:
+            merged[NOTES_KEY] = notes[:NOTES_LIMIT]
+        self.save_preferences(merged)
+        return merged
 
-    # ============================================================
-    # 调试视图
-    # ============================================================
 
-    def stats(self, now: Optional[datetime] = None) -> Dict[str, Any]:
-        now_dt = now or datetime.now()
-        counts = {WARM: 0, COLD: 0}
-        per_type: Dict[str, int] = {}
-        for item in self.all_items():
-            counts[item.tier(self.config.warm_episode_days, now_dt)] += 1
-            per_type[item.type] = per_type.get(item.type, 0) + 1
-        return {
-            "user_id": self.user_id,
-            "total": sum(per_type.values()),
-            "per_type": per_type,
-            "warm": counts[WARM],
-            "cold": counts[COLD],
-        }
+# ---------------------------------------------------------------- 工具函数
 
-    def to_json(self) -> str:
-        return json.dumps(
-            [item.to_dict() for item in self.all_items()], ensure_ascii=False, indent=2
-        )
+def _slug(text: str, limit: int = 40) -> str:
+    safe = re.sub(r"\s+", "_", (text or "").strip())
+    return safe[:limit].strip("_") or "note"
+
+
+def _grams(text: str) -> List[str]:
+    """中英文混排的粗粒度切词：英文按单词、中文按二元组。"""
+    lowered = (text or "").lower()
+    words = [w for w in re.findall(r"[a-z0-9]{2,}", lowered)]
+    cjk = "".join(re.findall(r"[\u4e00-\u9fff]", lowered))
+    bigrams = [cjk[i: i + 2] for i in range(len(cjk) - 1)]
+    return list(dict.fromkeys(words + bigrams))
+
+
+def _age_days(stamp: Any, now: datetime) -> Optional[float]:
+    try:
+        return max(0.0, (now - datetime.fromisoformat(str(stamp))).total_seconds() / 86400.0)
+    except (TypeError, ValueError):
+        return None

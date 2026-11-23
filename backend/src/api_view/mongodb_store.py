@@ -148,7 +148,7 @@ class MongoDBStore(BaseStore):
         """搜索存储项（按 namespace 前缀匹配）
 
         ``query`` 是为兼容 LangGraph BaseStore 的语义检索签名而接受的。
-        本实现没有配置向量索引，语义检索由上层 ``MemoryKeeper`` 用 BM25 完成，
+        本实现没有配置向量索引，检索由上层 ``MemoryKeeper`` 用子串/二元组命中完成，
         因此这里对 ``query`` 不做过滤（只在日志层面忽略），避免上层调用报 TypeError。
         若后续接入 Atlas Vector Search，可在此处把 query 转成 ``$vectorSearch``。
         """

@@ -100,15 +100,25 @@ TYPESAFE_MODEL=jev-1.13.0
 
 配置及工作原理见下方“混合审查路由”，本机启动步骤见“快速启动”。
 
+## 2026-11-23 更新：记忆层精简（三层 → 单层）
+
+原来三层（BM25 + 双时态 + TTL，2025 行）每轮注入要打 4 次 Store 往返，而偏好只有 4 个字段。
+现在：偏好字典 + 最近 N 条情节摘要常驻注入，更早细节由 `read_memory` 按需检索；
+注入文本按 `MEMORY_WARM_CACHE_SECONDS` 缓存、写入侧主动失效。删掉 `types.py` /
+`scoring.py` / `memory_consolidation.py`，情节超上限时在写入时淘汰最旧。旧
+`memories/<uid>/semantic` 数据首次读取时折进偏好字典的 `notes`，不丢数据。
+完整三层版本见 git tag `memory-3tier-full`，取舍理由见 `Tutorial/记忆分层取舍-决策记录.md`。
+
 ## 2026-09-17 更新
 
-本次新增三层记忆并修复其主链路集成问题，保留原有按需 Grader、用户级沙箱、Skills 恢复及双层 HITL 能力。
+本次新增沙箱与 HITL 的主链路修复，保留原有按需 Grader、用户级沙箱、Skills 恢复及双层 HITL 能力。
+（当时的记忆改动原文见 git tag `memory-3tier-full`；记忆已在 2026-11-23 精简为单层。）
 
-- **三层记忆**：HOT 使用会话状态与 checkpoint；WARM 在每次模型调用前动态读取当前用户的偏好和近期情节摘要；COLD 由 `read_memory` 按需检索。新增 `remember` 显式写入工具。
-- **记忆治理**：统一 `MemoryKeeper` 管理语义、情节、程序记忆，支持偏好合并、版本失效标记、TTL 清理和数量淘汰。统一入口不等同于数据库事务或分布式并发保证。
-- **修复跨会话覆盖**：从 LangGraph 运行配置获取 `thread_id`；缺少 ID 时跳过归档，避免所有会话写入 `ep_unknown`。
-- **修复记忆不刷新**：新增 `WarmMemoryMiddleware`，即使 Agent Session 已缓存也会刷新记忆，单次注入摘要最多 4000 字符（不是 token）。异步调用通过线程执行同步 Store 读取。
-- **修复配置及抽取**：加载 `.env` 中的记忆配置，接通可选 LLM 抽取与规则回退；默认仍关闭额外模型抽取。只处理最新用户轮次，并跳过规则能识别的否定、明确临时表达，减少旧消息反复覆盖偏好。
+这些修复在精简后依然保留：
+
+- **修复跨会话覆盖**：从 LangGraph 运行配置获取 `thread_id`；缺少 ID 时跳过归档，避免所有会话写入同一条情节。
+- **修复记忆不刷新**：`WarmMemoryMiddleware` 即使 Agent Session 已缓存也会刷新注入内容，单次注入摘要最多 4000 字符（不是 token）。
+- **修复配置及抽取**：加载 `.env` 中的记忆配置；只处理最新用户轮次，并跳过规则能识别的否定、明确临时表达，减少旧消息反复覆盖偏好。
 - **其他兼容修复**：MongoDBStore 构造 Item 时提供时间戳；子 Agent 工具匹配改为精确优先、下划线前缀其次、子串兜底，未匹配时告警。子串兜底仍有权限误匹配风险。
 - **验证**：34 项记忆基础测试和 8 项真实 LangGraph 离线集成测试通过。
 
@@ -243,13 +253,12 @@ Docker 给 tmpfs 默认补的 `noexec` 会让它们加载失败。
 | 1 | SandboxHealthMiddleware | 沙箱健康检查 + 自动重连 |
 | 2 | HarnessPhaseMiddleware | 阶段状态机 + 规则与模型混合路由 |
 | 3 | ContextInjectionMiddleware | 用户上下文注入（工厂模式隔离） |
-| 3.5 | WarmMemoryMiddleware | 每次模型调用动态读取当前用户记忆，摘要上限 4000 字符 |
+| 3.5 | WarmMemoryMiddleware | 注入用户记忆（偏好 + 最近情节），按 TTL 缓存，摘要上限 4000 字符 |
 | 3.8 | ProgressiveSkillsMiddleware | 技能目录渐进披露（先目录，正文与资源按需读取） |
 | 4 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
 | 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
 | 6 | ToolsSummarizationMiddleware | 工具调用摘要监控 |
-| 7 | MemoryUpdateMiddleware | 用户偏好自动提取与合并（WARM 层） |
-| 7.5 | MemoryConsolidationMiddleware | 情节归档 + 遗忘扫描（COLD 层） |
+| 7 | MemoryUpdateMiddleware | 偏好合并写入 + 情节摘要归档（写后失效注入缓存） |
 | 8 | SandboxCircuitBreakerMiddleware | 沙箱熔断器（三态模型） |
 | 9 | SafeRubricMiddleware | 基于框架 RubricMiddleware 审查；写操作后禁止自动重放 |
 | 10 | ReviewExecutionGate | 根据本轮工具记录升级评审，after_agent 逆序下先于 Grader 执行 |
@@ -266,53 +275,44 @@ Docker 给 tmpfs 默认补的 `noexec` 会让它们加载失败。
 
 ---
 
-## 三层记忆架构（HOT / WARM / COLD）
+## 记忆架构（单层）
 
-三层按访问方式与上下文用途划分，不是三个独立数据库，也不是严格的缓存逐级淘汰协议：
+记忆只分**常驻注入**与**按需检索**两种使用方式，没有 HOT/WARM/COLD 分层、
+没有打分排序、没有双时态和 TTL：
 
-| 层 | 内容 | 介质 | 体积目标 | 策略 |
-|---|---|---|---|---|
-| **HOT** | 当前会话消息、工具结果、活跃 todo | LangGraph 状态及 Checkpointer（MongoDB） | 由框架管理 | checkpoint 用于恢复；归档不会自动删除原消息 |
-| **WARM** | 有效语义记忆、近 7 天情节摘要（默认最多 5 条） | MongoDBStore 中的记录，动态注入 system prompt | 摘要最多 4000 字符 | 每次模型调用重新读取，超长截断 |
-| **COLD** | 持久化历史情节、程序记忆等 | MongoDBStore，按需检索 | 情节默认最多 200 条，保留 90 天 | BM25 加权排序后返回 top-k，过期清理按调用触发 |
+| 内容 | 介质 | 体积目标 | 策略 |
+|---|---|---|---|
+| 稳定偏好（图表类型/输出格式/货币/语言） | MongoDBStore 中一个偏好文档 | 几百字符 | 每轮注入；抽取走确定性规则 |
+| 显式记住的备注（`remember`） | 同一个偏好文档的 `notes` 列表 | 最多 20 条、注入 3 条 | 同 key 覆盖旧值 |
+| 最近情节摘要 | `episodic` 命名空间，一会话一条 | 最多 50 条、注入最近 5 条（7 天内） | 超出上限时淘汰最旧 |
+| 更早的历史 | 同一个 Store | — | `read_memory` 按需检索（子串/二元组命中，不是 BM25） |
 
-### 记忆类型
-
-记忆内容按用途分为三类：
-
-- **语义记忆 semantic**：用户偏好等稳定事实，记录生效、失效时间及版本关系。用户改口时旧值标记失效，按历史保留策略清理；这不是完整的双时态数据库。普通检索只返回有效记录，旧值需通过历史查询接口检查。
-- **情节记忆 episodic**：每次会话归档一条（`ep_<thread_id>`，幂等），
-  90 天后遗忘，7 天后从 WARM 下沉到 COLD
-- **程序记忆 procedural**：经验与流程，按需检索，不做无脑注入
+当前会话的消息与工具结果由 LangGraph Checkpointer 管理，不在记忆模块内。
 
 ### 命名空间规范
 
 ```
-("memories", <user_id>, "semantic")     用户级稳定事实
-("memories", <user_id>, "episodic")     用户级情节归档
-("memories", <user_id>, "procedural")   用户级经验/流程
-("memories", "org",     "policies")     预留组织策略命名空间，未接入主链路
-("user-preferences", <user_id>)         WARM 投影（偏好字典缓存，供提示词注入）
+("user-preferences", <user_id>)         偏好字典（唯一读入口，注入 system_prompt）
+("memories", <user_id>, "episodic")     情节摘要（一会话一条，ep_<thread_id>）
+("memories", "org",     "policies")     组织级只读策略（预留，未接入主链路）
+("memories", <user_id>, "semantic")    旧语义记忆，仅一次性迁移时读取
 ```
-
-`user-preferences` 命名空间保留但**语义变了**：它不再是记忆本体，而是 WARM 层
-的一份兼容投影；自动偏好合并会同步写入语义记录，旧数据支持迁移。`remember` 直接写记忆本体，不保证更新这份投影；动态 WARM 注入以记忆本体为准。
 
 ### 关键实现
 
 | 文件 | 职责 |
 |---|---|
-| `backend/src/agent/memory/types.py` | 记忆条目模型（生效失效时间、溯源、生命周期） |
-| `backend/src/agent/memory/keeper.py` | **唯一写入口**：合并、冲突消解、检索、遗忘 |
-| `backend/src/agent/memory/scoring.py` | COLD 检索打分（BM25 + 时间衰减 + 频次 + 置信度） |
-| `backend/src/agent/memory/extractor.py` | 偏好抽取与情节摘要（默认零 LLM 调用） |
-| `backend/src/agent/middlewares/memory_update.py` | WARM 层偏好写入 |
-| `backend/src/agent/middlewares/memory_consolidation.py` | 情节归档 + 遗忘扫描（按间隔节流） |
-| `backend/src/agent/middlewares/warm_memory.py` | 动态加载 WARM 摘要及长度限制 |
-| `backend/src/agent/memory/run_config.py` | 从当前图运行配置读取会话 ID |
-| `backend/src/agent/tools/memory_tools.py` | `read_memory` / `remember`，COLD 层按需取用 |
+| `backend/src/agent/memory/keeper.py` | **唯一读写口**：偏好合并、note 写入、情节归档与淘汰、注入摘要、按需检索 |
+| `backend/src/agent/memory/extractor.py` | 偏好抽取与情节摘要（纯规则，零 LLM 调用） |
+| `backend/src/agent/memory/namespaces.py` | 命名空间规范 |
+| `backend/src/agent/memory/config.py` | 注入窗口、条数上限、缓存秒数 |
+| `backend/src/agent/middlewares/warm_memory.py` | 注入摘要（带 TTL 缓存 + 写后失效） |
+| `backend/src/agent/middlewares/memory_update.py` | 偏好写入 + 情节归档（`after_agent`） |
+| `backend/src/agent/tools/memory_tools.py` | `read_memory` / `remember` |
 
-新记忆的读写逻辑集中在 `MemoryKeeper`，便于统一合并与生命周期策略，但没有实现跨记录事务。情节归档采用规则截取而非 LLM 总结，遗忘按用户节流、在执行结束时触发，不是独立后台任务。Store I/O 仍有成本；异常按降级策略处理，不应描述为“零延迟”。当前每类记录检索最多读取 500 条，规模扩大后需补分页、索引与并发一致性机制。
+写入是一次读-改-写，**不是**事务，并发写同一用户仍有覆盖风险；Store I/O 有成本，
+所以注入摘要做了缓存，写入侧主动失效。规模扩大后需要的是分页/索引/并发一致性，
+不是先上分层。何时升级到分层、升到哪一层，见 `Tutorial/记忆分层取舍-决策记录.md`。
 
 ### 验证
 
@@ -322,7 +322,7 @@ cd backend
 .venv/Scripts/python.exe -m unittest src.test.test_memory_integration -v
 ```
 
-基础套件 34 项；缺少框架依赖时其中集成部分会跳过。新增 8 项集成测试要求安装项目 Python 依赖，使用真实 LangGraph、模拟模型和内存 Store，覆盖不同会话独立归档、同步与异步注入、用户隔离、配置、否定表达、旧消息和失败降级。两套均不需要真实模型 Key、MongoDB 或 Docker。
+记忆套件 26 项；缺少框架依赖时其中中间件/集成部分会跳过。另有 7 项集成测试要求安装项目 Python 依赖，使用真实 LangGraph、模拟模型和内存 Store，覆盖不同会话独立归档、同步与异步注入、用户隔离、配置、否定表达、旧消息、注入缓存和失败降级。两套均不需要真实模型 Key、MongoDB 或 Docker。
 
 ---
 
@@ -360,13 +360,11 @@ ERP-AGENT/
 │       │   │   ├── web_fetch.py           # URL抓取 + Skill安装
 │       │   │   └── hitl_tools.py          # HITL 人工介入
 │       │   ├── subagents/                 # 子Agent（YAML声明式）
-│       │   └── memory/                    # 三层记忆 + 系统提示词
-│       │       ├── types.py               #   记忆条目模型（双时态/溯源/生命周期）
-│       │       ├── keeper.py              #   唯一读写口（合并/冲突/检索/遗忘）
-│       │       ├── scoring.py             #   COLD 检索打分（BM25 + 衰减）
+│       │   └── memory/                    # 用户记忆（单层）+ 系统提示词
+│       │       ├── keeper.py              #   唯一读写口（偏好合并/情节/检索）
 │       │       ├── extractor.py           #   偏好抽取 + 情节摘要（零 LLM 调用）
 │       │       ├── namespaces.py          #   命名空间规范
-│       │       ├── config.py              #   分层与生命周期参数
+│       │       ├── config.py              #   注入窗口与条数上限
 │       │       └── prompts.py             #   系统提示词 + 记忆使用规范
 │       ├── api_view/                      # FastAPI Web 层
 │       │   ├── web_main.py                # 应用入口
@@ -586,11 +584,15 @@ Agent 不直接调用 ERP API，而是通过 MCP Server 提供的 23 个标准�
 
 模型侧采用三层渐进披露：`ProgressiveSkillsMiddleware` 注入限长元数据目录，`read_skill` 返回选中技能完整正文，`read_skill_resource` 返回指定文本资源。主 Agent 和业务子 Agent 均支持，详见 [实现说明](docs/PROGRESSIVE_SKILLS.md)。
 
-### 11. 三层记忆治理（HOT / WARM / COLD）
-语义、情节、程序记忆分别建模，通过用户命名空间隔离。MemoryKeeper 集中处理偏好合并、旧版本失效、情节归档、TTL 和数量清理；时间衰减用于检索排序，不等同于删除。并发事务与大规模存储优化仍是后续工作。
+### 11. 记忆治理（单层）
+每位用户一个偏好文档 + 一会话一条情节摘要，通过用户命名空间隔离。`MemoryKeeper`
+集中处理偏好合并、note 覆盖、情节归档与超额淘汰。并发事务与大规模存储优化仍是后续工作。
 
 ### 12. 上下文经济
-WARM 摘要在每次模型调用前刷新，最多 4000 字符；更早的任务与程序记忆由 `read_memory` 按需检索，采用 BM25、时间衰减、引用频次和置信度加权。默认偏好抽取使用规则，不额外调用 LLM；开启 `MEMORY_LLM_EXTRACTION` 后会增加模型调用成本。尚未测量真实任务的 token 节省比例。
+注入摘要（偏好 + 最近 5 条情节）按 `MEMORY_WARM_CACHE_SECONDS` 缓存，写入侧主动失效，
+最多 4000 字符；更早的历史由 `read_memory` 按需检索，用子串/二元组命中排序，
+不是 BM25，也不做无脑全量注入。偏好抽取使用规则，不额外调用 LLM。
+尚未测量真实任务的 token 节省比例。
 
 ---
 

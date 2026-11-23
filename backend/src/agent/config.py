@@ -92,7 +92,7 @@ SANDBOX_TMPFS_SIZE = get_env("SANDBOX_TMPFS_SIZE", "256m")
 
 # ============ Store 命名空间 ============
 SKILLS_STORE_NAMESPACE = ("persisted-skills",)
-PREFERENCES_STORE_NAMESPACE = ("user-preferences",)
+# 记忆命名空间统一在 agent/memory/namespaces.py，这里不放第二份。
 
 
 def skills_store_namespace(user_id: str) -> tuple[str, str]:
