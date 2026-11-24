@@ -32,7 +32,7 @@ _PREFERENCE_LABELS = {
 
 NOTES_KEY = "notes"
 NOTES_LIMIT = 20
-_LEGACY_FLAG = "_legacy_folded"
+_INTERNAL_FLAG = "_legacy_folded"  # 旧库里的残留标记，只过滤不写入
 
 
 def now_iso() -> str:
@@ -83,7 +83,7 @@ class MemoryKeeper:
     # ============================================================
 
     def load_preferences(self) -> Dict[str, Any]:
-        """读偏好字典。旧三层记忆的语义条目会被折进 ``notes``（只做一次）。"""
+        """读偏好字典。"""
         if not self.available:
             return {}
         try:
@@ -93,17 +93,14 @@ class MemoryKeeper:
             return {}
         value = _entry_value(raw)
         prefs = dict(value) if isinstance(value, dict) else {}
-        if not prefs.get(_LEGACY_FLAG):
-            prefs = self._fold_legacy_semantic(prefs)
-        # 内部标记不外泄。
-        prefs.pop(_LEGACY_FLAG, None)
+        # 旧版本把内部标记写在偏好文档里，读写都滤掉，不要外泄给调用方。
+        prefs.pop(_INTERNAL_FLAG, None)
         return prefs
 
     def save_preferences(self, preferences: Dict[str, Any]) -> bool:
         if not self.available:
             return False
-        payload = {k: v for k, v in dict(preferences or {}).items() if k != _LEGACY_FLAG}
-        payload[_LEGACY_FLAG] = True
+        payload = {k: v for k, v in dict(preferences or {}).items() if k != _INTERNAL_FLAG}
         try:
             self._store.put(ns.preferences_ns(self.user_id), ns.PREFERENCES_KEY, payload)
         except Exception:
@@ -230,9 +227,18 @@ class MemoryKeeper:
         episodes.sort(key=lambda d: str(d.get("created_at") or ""), reverse=True)
         return episodes
 
+    # 显式扫描上限：不能依赖 Store 的默认值（langgraph InMemoryStore 是 10，
+    # 本项目 MongoDBStore 是 100）。用默认值时有两个隐患：
+    #   1) 可见记忆被硬顶在默认条数，后面的存着但检索不到；
+    #   2) _trim_episodes 也走这里，看到 100 条就以为没超上限，
+    #      一旦 MEMORY_MAX_EPISODES > 默认值，遗忘机制静默失效、Store 无限增长。
+    _SCAN_MARGIN = 4
+    _SCAN_FLOOR = 500
+
     def _episodic_entries(self) -> List[Any]:
+        limit = max(self.config.max_episodes * self._SCAN_MARGIN, self._SCAN_FLOOR)
         try:
-            return list(self._store.search(ns.episodic_ns(self.user_id)) or [])
+            return list(self._store.search(ns.episodic_ns(self.user_id), limit=limit) or [])
         except Exception:
             self.degraded = True
             return []
@@ -327,44 +333,6 @@ class MemoryKeeper:
             return "没有找到相关的历史记忆。"
         lines = [f"{i}. {_clip(text, 200)}" for i, (text, _) in enumerate(hits, 1)]
         return "检索到的历史记忆：\n" + "\n".join(lines)
-
-    # ============================================================
-    # 旧数据迁移（一次性）
-    # ============================================================
-
-    def _fold_legacy_semantic(self, prefs: Dict[str, Any]) -> Dict[str, Any]:
-        """把三层记忆时代 ``memories/<uid>/semantic`` 的有效条目折进偏好字典。
-
-        只读一次：折完就打 ``_legacy_folded`` 标记，之后不再访问旧命名空间。
-        """
-        merged = dict(prefs)
-        notes = [n for n in (merged.get(NOTES_KEY) or []) if isinstance(n, dict)]
-        try:
-            entries = list(self._store.search(ns.semantic_ns(self.user_id)) or [])
-        except Exception:
-            entries = []
-
-        for entry in entries:
-            doc = _entry_value(entry)
-            if not isinstance(doc, dict) or doc.get("invalidated_at"):
-                continue
-            content, key = doc.get("content"), str(doc.get("key") or "")
-            if not content:
-                continue
-            if key in STABLE_PREFERENCE_KEYS:
-                merged.setdefault(key, content)
-            if not any(n.get("content") == content for n in notes):
-                notes.append({
-                    "key": key or "legacy",
-                    "content": str(content),
-                    "kind": "semantic",
-                    "created_at": doc.get("created_at") or now_iso(),
-                })
-        if notes:
-            merged[NOTES_KEY] = notes[:NOTES_LIMIT]
-        self.save_preferences(merged)
-        return merged
-
 
 # ---------------------------------------------------------------- 工具函数
 

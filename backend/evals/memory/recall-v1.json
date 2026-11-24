@@ -1,0 +1,683 @@
+{
+  "retriever": "MemoryKeeper.search（子串/二元组命中计数，非 BM25）",
+  "runs": [
+    {
+      "target_size": 50,
+      "cap": 50,
+      "store_limit": 100,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 50,
+      "store_limit": 100,
+      "episodes_written": 200,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "misses": [
+        "S000(direct)",
+        "S008(direct)",
+        "S017(direct)",
+        "S026(direct)",
+        "S035(direct)",
+        "S044(direct)",
+        "S053(direct)",
+        "S062(direct)",
+        "S070(direct)",
+        "S079(direct)"
+      ]
+    },
+    {
+      "target_size": 500,
+      "cap": 50,
+      "store_limit": 100,
+      "episodes_written": 500,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "misses": [
+        "S000(direct)",
+        "S022(direct)",
+        "S044(direct)",
+        "S066(direct)",
+        "S088(direct)",
+        "S111(direct)",
+        "S133(direct)",
+        "S155(direct)",
+        "S177(direct)",
+        "S199(direct)"
+      ]
+    },
+    {
+      "target_size": 50,
+      "cap": 50,
+      "store_limit": 50,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 50,
+      "store_limit": 50,
+      "episodes_written": 200,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "misses": [
+        "S000(direct)",
+        "S008(direct)",
+        "S017(direct)",
+        "S026(direct)",
+        "S035(direct)",
+        "S044(direct)",
+        "S053(direct)",
+        "S062(direct)",
+        "S070(direct)",
+        "S079(direct)"
+      ]
+    },
+    {
+      "target_size": 500,
+      "cap": 50,
+      "store_limit": 50,
+      "episodes_written": 500,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "evicted": 1.0,
+        "trimmed": 1.0
+      },
+      "misses": [
+        "S000(direct)",
+        "S022(direct)",
+        "S044(direct)",
+        "S066(direct)",
+        "S088(direct)",
+        "S111(direct)",
+        "S133(direct)",
+        "S155(direct)",
+        "S177(direct)",
+        "S199(direct)"
+      ]
+    },
+    {
+      "target_size": 50,
+      "cap": 200,
+      "store_limit": 100,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 200,
+      "store_limit": 100,
+      "episodes_written": 200,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 500,
+      "cap": 200,
+      "store_limit": 100,
+      "episodes_written": 500,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "misses": [
+        "S000(direct)",
+        "S022(direct)",
+        "S044(direct)",
+        "S066(direct)",
+        "S088(direct)",
+        "S111(direct)",
+        "S133(direct)",
+        "S155(direct)",
+        "S177(direct)",
+        "S199(direct)"
+      ]
+    },
+    {
+      "target_size": 50,
+      "cap": 200,
+      "store_limit": 200,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 200,
+      "store_limit": 200,
+      "episodes_written": 200,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 500,
+      "cap": 200,
+      "store_limit": 200,
+      "episodes_written": 500,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 0.067,
+        "recall@10": 0.067,
+        "mrr": 0.067,
+        "evicted": 0.933,
+        "trimmed": 0.933
+      },
+      "misses": [
+        "S000(direct)",
+        "S022(direct)",
+        "S044(direct)",
+        "S066(direct)",
+        "S088(direct)",
+        "S111(direct)",
+        "S133(direct)",
+        "S155(direct)",
+        "S177(direct)",
+        "S199(direct)"
+      ]
+    },
+    {
+      "target_size": 50,
+      "cap": 500,
+      "store_limit": 100,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 500,
+      "store_limit": 100,
+      "episodes_written": 200,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 500,
+      "cap": 500,
+      "store_limit": 100,
+      "episodes_written": 500,
+      "episodes_stored": 500,
+      "episodes_visible": 500,
+      "candidates_scanned_per_query": 500,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.983,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.967,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 50,
+      "cap": 500,
+      "store_limit": 500,
+      "episodes_written": 50,
+      "episodes_stored": 50,
+      "episodes_visible": 50,
+      "candidates_scanned_per_query": 50,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 200,
+      "cap": 500,
+      "store_limit": 500,
+      "episodes_written": 200,
+      "episodes_stored": 200,
+      "episodes_visible": 200,
+      "candidates_scanned_per_query": 200,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    },
+    {
+      "target_size": 500,
+      "cap": 500,
+      "store_limit": 500,
+      "episodes_written": 500,
+      "episodes_stored": 500,
+      "episodes_visible": 500,
+      "candidates_scanned_per_query": 500,
+      "all": {
+        "n": 30,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.983,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "direct": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "descr": {
+        "n": 15,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.967,
+        "evicted": 0.0,
+        "trimmed": 0.0
+      },
+      "misses": []
+    }
+  ]
+}

@@ -8,11 +8,10 @@ from .keeper import MemoryKeeper, STABLE_PREFERENCE_KEYS
 from .namespaces import (
     EPISODIC,
     PROCEDURAL,
-    SEMANTIC,
+    SEMANTIC_KINDS,
     episodic_ns,
     org_policies_ns,
     preferences_ns,
-    semantic_ns,
 )
 
 __all__ = [
@@ -20,6 +19,6 @@ __all__ = [
     "MemoryConfig",
     "DEFAULT_MEMORY_CONFIG",
     "STABLE_PREFERENCE_KEYS",
-    "SEMANTIC", "EPISODIC", "PROCEDURAL",
-    "preferences_ns", "episodic_ns", "semantic_ns", "org_policies_ns",
+    "SEMANTIC_KINDS", "EPISODIC", "PROCEDURAL",
+    "preferences_ns", "episodic_ns", "org_policies_ns",
 ]

@@ -31,7 +31,7 @@ class MemoryConfig:
 
     # --- 写入 ---
     episode_summary_chars: int = 400    # 情节摘要落库长度
-    max_episodes: int = 50              # 每位用户最多保留的情节条数，超出淘汰最旧的
+    max_episodes: int = 200             # 每位用户最多保留的情节条数，超出淘汰最旧的
     max_recent_queries: int = 5         # 偏好里保留的最近提问条数
     max_recent_suppliers: int = 10      # 偏好里保留的最近供应商条数
 
@@ -47,7 +47,7 @@ class MemoryConfig:
             warm_brief_chars=_env_int("MEMORY_WARM_BRIEF_CHARS", 160),
             warm_brief_cache_seconds=_env_int("MEMORY_WARM_CACHE_SECONDS", 60),
             episode_summary_chars=_env_int("MEMORY_EPISODE_SUMMARY_CHARS", 400),
-            max_episodes=_env_int("MEMORY_MAX_EPISODES", 50),
+            max_episodes=_env_int("MEMORY_MAX_EPISODES", cls.max_episodes),
             max_recent_queries=_env_int("MEMORY_MAX_RECENT_QUERIES", 5),
             max_recent_suppliers=_env_int("MEMORY_MAX_RECENT_SUPPLIERS", 10),
             retrieval_k=_env_int("MEMORY_RETRIEVAL_K", 5),

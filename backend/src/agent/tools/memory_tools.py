@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 
 from ..memory.config import DEFAULT_MEMORY_CONFIG
 from ..memory.keeper import MemoryKeeper
-from ..memory.namespaces import PROCEDURAL, SEMANTIC
+from ..memory.namespaces import SEMANTIC_KINDS
 from ..middlewares.warm_memory import invalidate as invalidate_warm_brief
 from ..runtime_context import get_current_store, get_current_user_id
 
@@ -62,7 +62,7 @@ def remember(content: str, key: str = "", memory_type: str = "semantic") -> str:
         return "当前没有可用的持久化 Store，无法写入记忆。"
 
     normalized = (memory_type or "semantic").strip().lower()
-    if normalized not in (SEMANTIC, PROCEDURAL):
+    if normalized not in SEMANTIC_KINDS:
         return f"不支持的记忆类型: {memory_type}（可选 semantic / procedural）"
 
     content = (content or "").strip()

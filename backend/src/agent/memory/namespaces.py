@@ -3,7 +3,6 @@
     ("user-preferences", <user_id>)      偏好字典（注入 system_prompt）
     ("memories", <user_id>, "episodic")  情节摘要（每条会话一条）
     ("memories", "org", "policies")      组织级只读策略（预留）
-    ("memories", <user_id>, "semantic")  旧语义命名空间，只在一次性迁移时读
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from typing import Optional, Tuple
 
 ROOT = "memories"
 
-SEMANTIC = "semantic"      # 旧语义记忆命名空间（仅迁移时读取）
+SEMANTIC_KINDS = {"semantic", "procedural"}  # remember 写入的种类，不是命名空间
 EPISODIC = "episodic"
 PROCEDURAL = "procedural"
 POLICIES = "policies"
@@ -28,11 +27,6 @@ def preferences_ns(user_id: str) -> Tuple[str, str]:
 
 def episodic_ns(user_id: str) -> Tuple[str, str, str]:
     return (ROOT, user_id or "default_user", EPISODIC)
-
-
-def semantic_ns(user_id: str) -> Tuple[str, str, str]:
-    """旧三层记忆的语义命名空间，只为一次性迁移保留。"""
-    return (ROOT, user_id or "default_user", SEMANTIC)
 
 
 def org_policies_ns() -> Tuple[str, str, str]:

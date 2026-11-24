@@ -10,7 +10,6 @@
 - 注入摘要（有界、只放高信号内容）+ 注入缓存
 - remember 显式写入与覆盖
 - 按需检索
-- 旧三层语义记忆的一次性迁移
 - 容错（Store 报错不能抛到主流程）
 
 子Agent 工具匹配和中间件集成测试放在末尾，缺依赖时自动跳过。
@@ -19,6 +18,7 @@ from __future__ import annotations
 
 import sys
 import traceback
+import unittest
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -192,7 +192,6 @@ def test_negation_and_temporary_requests_are_not_stored():
 def test_namespace_layout():
     assert preferences_ns("alice") == ("user-preferences", "alice")
     assert episodic_ns("alice") == ("memories", "alice", "episodic")
-    assert ns.semantic_ns("alice") == ("memories", "alice", "semantic")
     assert ns.org_policies_ns() == ("memories", "org", "policies")
 
     info = ns.parse(episodic_ns("alice"))
@@ -398,27 +397,6 @@ def test_search_dedupes_same_content():
     assert len(texts) == len(set(texts)), texts
 
 
-# ---------------------------------------------------------------- 旧数据迁移
-
-@test
-def test_legacy_semantic_is_folded_once():
-    store = FakeStore()
-    store.put(("memories", "u1", "semantic"), "sem_1",
-              {"id": "sem_1", "type": "semantic", "content": "pie", "key": "preferred_chart_type"})
-    store.put(("memories", "u1", "semantic"), "sem_2",
-              {"id": "sem_2", "type": "semantic", "content": "旧值", "key": "note",
-               "invalidated_at": "2024-01-01T00:00:00"})
-
-    prefs = MemoryKeeper(store, "u1").load_preferences()
-    assert prefs.get("preferred_chart_type") == "pie", prefs
-    assert all(n["content"] != "旧值" for n in prefs.get("notes", [])), prefs
-
-    # 迁移只做一次：再读不应该再查旧命名空间
-    before = dict(store.calls)
-    MemoryKeeper(store, "u1").load_preferences()
-    assert store.calls["search"] == before["search"], (before, store.calls)
-
-
 # ---------------------------------------------------------------- 容错
 
 @test
@@ -577,6 +555,25 @@ def main() -> int:
     total = len(_RESULTS)
     print(f"\n{total - failed}/{total} passed")
     return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- unittest 适配
+# 本文件用 @test 把函数收进 _RESULTS，只有 `python -m src.test.test_memory_layer`
+# 会执行它们；`unittest discover` 看不到，等于这整套记忆用例在 CI 里从没跑过。
+# 这里把同一个函数注册成 TestCase，两种跑法结果一致。
+class MemoryLayerTests(unittest.TestCase):
+    pass
+
+
+def _as_test_case(fn):
+    def _run(self):
+        fn()
+    _run.__name__ = f"test_{fn.__name__}"
+    return _run
+
+
+for _fn in list(_RESULTS):
+    setattr(MemoryLayerTests, f"test_{_fn.__name__}", _as_test_case(_fn))
 
 
 if __name__ == "__main__":
