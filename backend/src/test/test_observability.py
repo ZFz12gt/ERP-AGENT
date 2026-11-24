@@ -86,5 +86,21 @@ class TraceTests(unittest.TestCase):
             t.callback.on_tool_end('{"code":500,"message":"PRIVATE"}',run_id=1)
         self.assertTrue(c.spans[-1].updates[-1]['metadata']['failed'])
         self.assertNotIn('PRIVATE',str(c.spans[-1].updates))
+    def test_graph_interrupt_is_not_failure(self):
+        """人工审批暂停用异常传递；它是控制流，不能计进错误率。"""
+        class GraphBubbleUp(Exception): pass
+        class GraphInterrupt(GraphBubbleUp): pass
+        c=Client()
+        with patch.object(o,'client',return_value=c),patch.dict(os.environ,{'ERP_TRACE_HASH_KEY':'test'}):
+            t=o.Trace('u','t')
+            t.callback.on_chain_start({},'PRIVATE',run_id=1)
+            t.callback.on_chain_error(GraphInterrupt('pending approval'),run_id=1)
+            t.callback.on_chain_start({},'PRIVATE',run_id=2)
+            t.callback.on_chain_error(ValueError('real bug'),run_id=2)
+        paused,real=c.spans[-2].updates[-1]['metadata'],c.spans[-1].updates[-1]['metadata']
+        self.assertFalse(paused['failed'])
+        self.assertTrue(paused['interrupted'])
+        self.assertTrue(real['failed'])
+        self.assertNotIn('interrupted',real)
 
 if __name__=='__main__': unittest.main()

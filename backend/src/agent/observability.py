@@ -38,6 +38,13 @@ def pseudonym(value):
     return hmac.new(os.environ['ERP_TRACE_HASH_KEY'].encode(), str(value).encode(), hashlib.sha256).hexdigest()[:32]
 
 
+def _is_control_flow(error) -> bool:
+    """LangGraph 用异常做中断控制流（GraphBubbleUp / GraphInterrupt），不是故障。"""
+    if error is None:
+        return False
+    return any(cls.__name__ in ("GraphBubbleUp", "GraphInterrupt") for cls in type(error).__mro__)
+
+
 class Trace:
     def __init__(self, user, thread, resume=False):
         self.client = client()
@@ -107,11 +114,15 @@ class MetadataCallback(BaseCallbackHandler):
     def begin(self, run_id, parent_run_id, name, generation=False):
         with self.lock:
             self.spans[run_id]=self.trace.start(name, self.spans.get(parent_run_id), generation)
-    def end(self, run_id, failed=False, usage=None, model=None):
+    def end(self, run_id, failed=False, usage=None, model=None, error=None):
         with self.lock: span=self.spans.pop(run_id,None)
         if span:
             try:
-                values={'metadata':{'failed':failed}}
+                # LangGraph 把「中断/暂停」也用异常传递：那是控制流，不是故障。
+                paused=_is_control_flow(error)
+                metadata={'failed':failed and not paused}
+                if paused: metadata['interrupted']=True
+                values={'metadata':metadata}
                 if usage:
                     values['usage_details']={dest:int(usage[k]) for k,dest in [('input_tokens','input'),('output_tokens','output'),('total_tokens','total')] if isinstance(usage.get(k),int)}
                 if model and re.fullmatch(r'[a-zA-Z0-9._:/-]{1,80}',model): values['model']=model
@@ -120,7 +131,7 @@ class MetadataCallback(BaseCallbackHandler):
     def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, **kw):
         self.begin(run_id,parent_run_id,'agent.step')
     def on_chain_end(self, outputs, *, run_id, **kw): self.end(run_id)
-    def on_chain_error(self, error, *, run_id, **kw): self.end(run_id,True)
+    def on_chain_error(self, error, *, run_id, **kw): self.end(run_id,True,error=error)
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, tags=None, **kw):
         self.begin(run_id,parent_run_id,'model.router' if 'review_router' in (tags or []) else 'model.call',True)
     def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, **kw): self.begin(run_id,parent_run_id,'model.call',True)
@@ -131,7 +142,7 @@ class MetadataCallback(BaseCallbackHandler):
                 usage=getattr(getattr(g,'message',None),'usage_metadata',None) or usage
                 model=(getattr(getattr(g,'message',None),'response_metadata',{}) or {}).get('model_name') or model
         self.end(run_id,usage=usage,model=model)
-    def on_llm_error(self, error, *, run_id, **kw): self.end(run_id,True)
+    def on_llm_error(self, error, *, run_id, **kw): self.end(run_id,True,error=error)
     def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kw):
         # Names are code-owned in this project; no arbitrary plugin names exported.
         name=(serialized or {}).get('name','')
@@ -146,7 +157,7 @@ class MetadataCallback(BaseCallbackHandler):
             if isinstance(data,dict) and isinstance(data.get('code'),int):failed |= data['code']>=400
         except (ValueError,TypeError):pass
         self.end(run_id, failed)
-    def on_tool_error(self, error, *, run_id, **kw): self.end(run_id,True)
+    def on_tool_error(self, error, *, run_id, **kw): self.end(run_id,True,error=error)
     def close(self):
         for run_id in list(self.spans): self.end(run_id,True)
 

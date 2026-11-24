@@ -6,7 +6,9 @@
 - 输出格式: (namespace, mode, data) 三元组
 - 中断检测在 messages 处理之前（values 流优先）
 - display_messages 实时累积（用户消息 + 助手回复 + 工具调用）
-- SSE 事件协议: token / tool_start / tool_args / tool_result / tool_end / interrupt / done
+- SSE 事件协议（实际发出的，前端按此解析）：
+  phase / thinking / token / tool_start / tool_args / tool_result /
+  tool_end / review_result / interrupt / done / error
 """
 
 import json
@@ -134,15 +136,17 @@ async def stream_chat_response(
                     # 主图有评审决定的情况
                     if not namespace and chunk.get("review_decision"):
                         decision = chunk["review_decision"]
-                        event(
-                            "review.decision",
-                            review=decision.get("decision") == "review",
-                        )
+                        # 同一个决策会在后续每个 values 块里重复出现；去重必须放在 emit 之前，
+                        # 否则 trace 里的 review.decision 会按步数虚增（实测 5 个决策被计成 73 个）。
                         signature = json.dumps(
                             decision, ensure_ascii=False, sort_keys=True
                         )  # sort_keys 序列化签名去重
                         if signature != last_review_sig:
                             last_review_sig = signature
+                            event(
+                                "review.decision",
+                                review=decision.get("decision") == "review",
+                            )
                             harness_trace.append(
                                 {
                                     "type": "review_decision",
