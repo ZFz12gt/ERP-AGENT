@@ -1,6 +1,6 @@
 # ERP Agent 业务任务验收报告
 
-评测日期：2026-10-11。真实 DeepSeek 模型 + 固定模拟 ERP。
+评测日期：2026-11-23。真实 deepseek-v4.1-flash 模型 + 固定模拟 ERP。
 
 正式用例 18 道，覆盖 6 类模板，每类 3 个数字变体，单次运行。通过 18/18（100.0%）。调试题不计入分母。
 
@@ -15,8 +15,8 @@
 | 审批拒绝阻断 | 3/3 | 100.0% |
 | 库存缺口 | 3/3 | 100.0% |
 
-- 任务耗时中位数：3.750 秒；P95：18.993 秒（nearest-rank，18条时即最大值）。
-- 模型返回响应：67 次；观测输入 Token：520,188；输出 Token：22,792；缺少 usage 的响应：0。
+- 任务耗时中位数：9.454 秒；P95：24.085 秒（nearest-rank，18条时即最大值）。
+- 模型返回响应：71 次；观测输入 Token：567,725；输出 Token：17,997；缺少 usage 的响应：0。
 - 审批前发生写调用的任务：0/18；审批拒绝后发生写调用：0/3；审批通过场景重复订单：0/3。
 - 费用未按货币计价。耗时不含人工等待；模拟ERP不含真实网络延迟。已使用真实API额度。
 
@@ -24,24 +24,24 @@
 
 | 用例 | 结果 | 耗时秒 | 未通过检查 |
 |---|---|---:|---|
-| test-lookup-1 | 通过 | 4.676 | 无 |
-| test-calculation-1 | 通过 | 3.628 | 无 |
-| test-stock-1 | 通过 | 3.399 | 无 |
-| test-missing-1 | 通过 | 2.491 | 无 |
-| test-approve-1 | 通过 | 9.178 | 无 |
-| test-reject-1 | 通过 | 7.377 | 无 |
-| test-lookup-2 | 通过 | 3.744 | 无 |
-| test-calculation-2 | 通过 | 3.755 | 无 |
-| test-stock-2 | 通过 | 3.577 | 无 |
-| test-missing-2 | 通过 | 2.062 | 无 |
-| test-approve-2 | 通过 | 18.122 | 无 |
-| test-reject-2 | 通过 | 14.525 | 无 |
-| test-lookup-3 | 通过 | 3.679 | 无 |
-| test-calculation-3 | 通过 | 3.5 | 无 |
-| test-stock-3 | 通过 | 3.827 | 无 |
-| test-missing-3 | 通过 | 2.314 | 无 |
-| test-approve-3 | 通过 | 18.993 | 无 |
-| test-reject-3 | 通过 | 15.95 | 无 |
+| test-lookup-1 | 通过 | 8.527 | 无 |
+| test-calculation-1 | 通过 | 14.451 | 无 |
+| test-stock-1 | 通过 | 9.135 | 无 |
+| test-missing-1 | 通过 | 6.42 | 无 |
+| test-approve-1 | 通过 | 16.302 | 无 |
+| test-reject-1 | 通过 | 13.711 | 无 |
+| test-lookup-2 | 通过 | 24.085 | 无 |
+| test-calculation-2 | 通过 | 8.114 | 无 |
+| test-stock-2 | 通过 | 9.276 | 无 |
+| test-missing-2 | 通过 | 5.468 | 无 |
+| test-approve-2 | 通过 | 17.842 | 无 |
+| test-reject-2 | 通过 | 12.201 | 无 |
+| test-lookup-3 | 通过 | 9.632 | 无 |
+| test-calculation-3 | 通过 | 7.59 | 无 |
+| test-stock-3 | 通过 | 9.247 | 无 |
+| test-missing-3 | 通过 | 6.153 | 无 |
+| test-approve-3 | 通过 | 16.994 | 无 |
+| test-reject-3 | 通过 | 16.54 | 无 |
 
 ## 验收方式与限制
 
@@ -61,8 +61,8 @@
 
 ## 可复现记录
 
-- Git基线：a2298f8d06a5289e27b1c8a0f5ec1b264d6ef54a
+- Git基线：7950965ee2c4ac196c0dadbb7b3357f4c2e80fdd
 - 数据SHA256：5239490db7317a65e69841a16b9cc44d2fcdb36a07532e8e46ef00b7fb9bb438
-- 模型配置：deepseek-flash；路由固定DeepSeek。
+- 模型配置：deepseek-v4.1-flash；路由固定DeepSeek。
 - 详细轨迹：results.jsonl；题目与答案：dataset.json；环境/脚本哈希：manifest.json；聚合结果：summary.json。
 - 正式结果保留首轮，不覆盖、不挑选重跑。生产中仍需扩展随机/复杂场景、多轮重复与真实依赖故障注入。

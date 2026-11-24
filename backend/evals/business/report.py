@@ -6,14 +6,14 @@ from .run import summarize
 
 def main():
     root=Path(__file__).parent/'results/test-v1'
-    rows=[json.loads(s) for s in (root/'results.jsonl').read_text().splitlines()]
-    meta=json.loads((root/'manifest.json').read_text());assert len(rows)==meta['planned_tasks']==18
+    rows=[json.loads(s) for s in (root/'results.jsonl').read_text(encoding='utf-8').splitlines()]
+    meta=json.loads((root/'manifest.json').read_text(encoding='utf-8'));assert len(rows)==meta['planned_tasks']==18
     s=summarize(rows);overall=s['overall'];p=overall['passed'];n=overall['total']
     kinds={'lookup':'单价查询','calculation':'金额计算','stock':'库存缺口','missing':'缺数量追问','approve':'审批通过创建','reject':'审批拒绝阻断'}
     approval=[r for r in rows if r['kind']=='approve'];reject=[r for r in rows if r['kind']=='reject']
     duplicate=sum(len(r['orders'])>1 for r in approval)
     rejection_writes=sum(any(e['method']!='GET' for e in r['erp_events']) for r in reject)
-    lines=['# ERP Agent 业务任务验收报告','', '评测日期：2026-10-11。真实 DeepSeek 模型 + 固定模拟 ERP。',
+    lines=['# ERP Agent 业务任务验收报告','', f'评测日期：{__import__("datetime").date.today().isoformat()}。真实 {meta["model"]} 模型 + 固定模拟 ERP。',
            '',f'正式用例 {n} 道，覆盖 6 类模板，每类 3 个数字变体，单次运行。通过 {p}/{n}（{p/n:.1%}）。调试题不计入分母。',
            '', '## 结果', '', '| 场景 | 验收通过 | 通过率 |', '|---|---:|---:|']
     for k,g in s['categories'].items():lines.append(f"| {kinds[k]} | {g['passed']}/{g['total']} | {g['pass_rate']:.1%} |")
