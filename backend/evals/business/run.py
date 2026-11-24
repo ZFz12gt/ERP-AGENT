@@ -1,5 +1,5 @@
 """Real LLM + production agent assembly, isolated in-process ERP benchmark."""
-import argparse, asyncio, importlib, json, math, re, subprocess, time
+import argparse, asyncio, importlib, json, math, os, re, subprocess, time
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -83,7 +83,7 @@ async def _one(case):
         stack.enter_context(patch.object(main,'create_deep_agent',safe_builder))
         stack.enter_context(patch('src.agent.tools.mcp_client.load_mcp_tools_sync',return_value=registry.tools))
         stack.enter_context(patch.object(main,'get_llm',lambda **kw:get_llm(**{**kw,'timeout':60,'max_retries':0})))
-        stack.enter_context(patch('src.agent.jev_router.build_review_router',lambda cfg:get_llm(thinking=False,timeout=15,max_retries=0,max_tokens=400)))
+        stack.enter_context(patch('src.agent.review_policy.build_review_router',lambda cfg:get_llm(thinking=False,timeout=15,max_retries=0,max_tokens=400)))
         stack.enter_context(patch.object(main,'MAX_MODEL_CALLS',12));stack.enter_context(patch.object(main,'MAX_TOOL_CALLS',20))
         uid='eval-'+case['id'];tokens=bind_runtime(uid,store)
         try:
@@ -163,23 +163,25 @@ def summarize(rows):
 async def run(args):
     from src.agent.config import LLM_API_KEY,LLM_MODEL,LLM_BASE_URL
     if not LLM_API_KEY:raise SystemExit('Missing local DeepSeek API key')
-    if LLM_BASE_URL.rstrip('/') not in ('https://api.deepseek.com','https://api.deepseek.com/v1'):raise SystemExit('Unexpected model endpoint; inspect before running')
+    # 端点白名单默认开启，防止 API Key 被发往非预期地址；接本地/自托管模型时
+    # 显式设 EVAL_ALLOW_CUSTOM_ENDPOINT=1，并把结果目录/报告标清楚用的是哪个模型。
+    if LLM_BASE_URL.rstrip('/') not in ('https://api.deepseek.com','https://api.deepseek.com/v1') and not os.environ.get('EVAL_ALLOW_CUSTOM_ENDPOINT'):raise SystemExit('Unexpected model endpoint; inspect before running (set EVAL_ALLOW_CUSTOM_ENDPOINT=1 for local models)')
     data=extended_cases() if args.extended else cases(args.dev)
     if args.limit:data=data[:args.limit]
     out=Path(args.out);out.mkdir(parents=True,exist_ok=False)
-    (out/'dataset.json').write_text(json.dumps(data,ensure_ascii=False,indent=2))
+    (out/'dataset.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
     import hashlib
     meta={'dataset_sha256':fingerprint(data),'model':LLM_MODEL,'git_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
           'harness_sha256':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(__file__).parent.glob('*.py')},
           'scope':'production factory + real model; in-process ERP tool transport; memory Store/checkpointer; StateBackend; unsafe/external tools removed; no MCP SSE/real ERP/Docker validation',
           'router':'DeepSeek non-thinking; forced for reproducibility','deadline_seconds':180,'max_input_output_tokens_soft':1000000,'dev':args.dev,
           'planned_tasks':len(data),'case_design':'6 templates with numeric variants; not 18 independent business types', 'extended': args.extended}
-    (out/'manifest.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2))
+    (out/'manifest.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
     rows=[]
     for case in data:
         r=await one(case);rows.append(r)
-        with (out/'results.jsonl').open('a') as f:f.write(json.dumps(r,ensure_ascii=False)+'\n')
-        report=summarize(rows);(out/'summary.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+        with (out/'results.jsonl').open('a',encoding='utf-8') as f:f.write(json.dumps(r,ensure_ascii=False)+'\n')
+        report=summarize(rows);(out/'summary.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps({'id':r['id'],'passed':r['passed'],'seconds':r['seconds'],'error':r['error'],'checks':r['checks']},ensure_ascii=False),flush=True)
         if report['input_tokens']+report['output_tokens']>1000000:
             print('Token soft limit reached; remaining cases not run',flush=True);break

@@ -285,7 +285,7 @@ def create_main_agent(
     from .middlewares.sandbox_breaker import SandboxCircuitBreakerMiddleware
     # Harness 阶段状态机 + 评审器（真 Harness 架构核心）
     # 配置与 grading LLM 已在函数开头加载，这里只补齐路由模型。
-    from .jev_router import build_review_router
+    from .review_policy import build_review_router
 
     router_llm = build_review_router(_review_cfg)
 

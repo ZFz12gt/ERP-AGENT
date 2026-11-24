@@ -195,3 +195,13 @@ class ReviewPolicy:
             except Exception as exc:
                 route, source = self.fallback(exc), "fallback"
         return self.finish(state, route, source)
+
+
+def build_review_router(options):
+    """路由模型：与主对话共用 Key，关思考、限 400 token、不自动重试。
+
+    规则命中的请求根本走不到这里（见 ReviewPolicy.rule），只有模糊请求才调模型。
+    """
+    from .config import get_llm
+    return get_llm(thinking=False, timeout=options.get("router_timeout_seconds", 8),
+                   max_retries=0, max_tokens=400)
