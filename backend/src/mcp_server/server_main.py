@@ -8,6 +8,12 @@ import os
 # 确保项目根目录在 path 中
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
+# Windows 中文控制台/重定向到文件时默认 GBK，日志里的 emoji 会抛
+# UnicodeEncodeError 直接结束进程（服务起不来）。统一成 UTF-8。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 from fastmcp import FastMCP
 from src.mcp_server.server_config import MCP_HOST, MCP_PORT
 from src.mcp_server.tools.suppliers_tools import register_supplier_tools
