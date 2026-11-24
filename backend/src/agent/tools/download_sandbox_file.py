@@ -20,8 +20,38 @@ from pathlib import Path
 from langchain_core.tools import tool
 
 from ..log_utils import agent_logger
+from ..backends.sandbox_holder import get_sandbox
 
 DOWNLOAD_DIR = Path(__file__).parent.parent.parent / "download"
+
+
+def _read_via_bound_sandbox(remote_path: str):
+    """优先从当前请求绑定的沙箱读文件（图表/文档就是在它里面生成的）。
+
+    运行时的容器名是 ``erp-sandbox-warm-<hash>`` 或按用户创建，和下面按名字
+    ``erp-sandbox`` 找容器的逻辑不是同一个，直接按名字找会读错容器。
+
+    返回 (content, missing)：读到->(bytes, None)；确认不存在->(None, "missing")；
+    无法判断->(None, None)，交给容器名回退。
+    """
+    sandbox = get_sandbox()
+    if sandbox is None:
+        return None, None
+    reader = getattr(sandbox, "read_file_bytes", None)
+    if not callable(reader):
+        return None, None
+    try:
+        exists = getattr(sandbox, "file_exists", None)
+        if callable(exists) and not exists(remote_path):
+            return None, "missing"
+        return reader(remote_path), None
+    except FileNotFoundError:
+        return None, "missing"
+    except Exception as exc:
+        agent_logger.warning(
+            f"Bound sandbox read failed ({type(exc).__name__}); falling back to container lookup"
+        )
+        return None, None
 
 
 def _get_docker_container():
@@ -69,13 +99,33 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
     if not filename:
         filename = Path(remote_path).name
 
+    # === 方式0：当前请求绑定的沙箱（真实运行路径，容器名是 erp-sandbox-warm-*）===
+    content, missing = _read_via_bound_sandbox(remote_path)
+    if content is not None:
+        target = DOWNLOAD_DIR / filename
+        target.write_bytes(content)
+        agent_logger.info(
+            f"File downloaded from bound sandbox: {remote_path} -> {target} ({len(content)} bytes)"
+        )
+        return (
+            f"✅ 文件已从沙箱下载!\n"
+            f"沙箱路径: {remote_path}\n"
+            f"文件大小: {len(content) / 1024:.1f} KB\n"
+            f"下载链接: http://localhost:8000/api/download/{filename}\n"
+            f"本地路径: {target}"
+        )
+    if missing:
+        return f"文件不存在于沙箱中: {remote_path}"
+
     # === 方式1：从 Docker 沙箱下载 ===
     container, docker_client = _get_docker_container()
     if container is not None:
         try:
-            # 检查文件是否存在
-            check = container.exec_run(f"test -f '{remote_path}' && echo EXISTS || echo NOT_FOUND")
-            if check.exit_code != 0 or b"NOT_FOUND" in (check.output or b""):
+            # 检查文件是否存在。注意 docker-py 的 exec_run 传字符串时会按 shell 词法
+            # 拆成 argv 且不经 shell，写成 "test -f x && echo ..." 会把 && 当成 test
+            # 的参数（exit 2），导致所有文件都被判定为不存在。这里用 argv 形式。
+            check = container.exec_run(["test", "-f", remote_path])
+            if check.exit_code != 0:
                 docker_client.close()
                 return f"文件不存在于沙箱中: {remote_path}"
 

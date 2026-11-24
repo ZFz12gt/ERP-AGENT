@@ -24,6 +24,43 @@ ORDER_REQUIRED_FIELDS = ["orderNumber", "orderDetail"]
 # unitPrice: 商品单价（必须是正数）
 ORDER_DETAIL_REQUIRED_FIELDS = ["partId", "quantity", "unitPrice"]
 
+# 只有用户确实在建单/改单时才允许中断。模型经常把"查库存/算合计/查零件存不存在"
+# 也包装成"订单缺字段"（例如 missing=[orderNumber, orderDetail, ...]），一旦调用就会
+# 给一个只读任务弹出"请补充订单信息"卡片，会话悬在中断状态。这里用确定性规则先拦一道。
+_ORDER_INTENT_HINTS = ("下单", "创建订单", "新建订单", "提交订单", "生成订单",
+                       "采购订单", "修改订单", "更新订单", "开单")
+_NO_ORDER_HINTS = ("不下单", "不创建订单", "无需下单", "不需要下单", "不生成订单",
+                   "仅查询", "只查询", "仅计算", "只计算", "仅做查询", "不建单")
+_ALLOWED_MISSING_FIELDS = {"orderNumber", "orderDetail", "partId", "quantity", "unitPrice"}
+
+
+def _missing_field_base(field: str) -> str:
+    """把 ``quantity (>=1)`` / ``orderDetail[0].unitPrice`` 归一成字段名。"""
+    name = str(field).split("(")[0].strip()
+    if "." in name:
+        name = name.rsplit(".", 1)[-1]
+    return name
+
+
+def order_interrupt_allowed(data: dict, missing: list) -> tuple[bool, str]:
+    """判断这次调用该不该真的中断等待用户补充订单信息。
+
+    返回 ``(是否允许, 拒绝原因)``。拒绝时调用方直接返回提示，不触发 ``interrupt``。
+    """
+    intent_text = " ".join(
+        str((data or {}).get(k) or "") for k in ("intent", "intentType", "goal", "remark")
+    )
+    if any(h in intent_text for h in _NO_ORDER_HINTS):
+        return False, "调用方已声明只读/仅计算语义（不下单）"
+    if not (data or {}).get("orderNumber") and not any(
+        h in intent_text for h in _ORDER_INTENT_HINTS
+    ):
+        return False, "既没有订单号、也没有明确的建单意图，不按订单缺字段处理"
+    bad = [f for f in (missing or []) if _missing_field_base(f) not in _ALLOWED_MISSING_FIELDS]
+    if bad:
+        return False, f"missing_fields 含非订单字段: {bad}"
+    return True, ""
+
 
 def validate_order_data(data: dict) -> list:
     """校验订单数据，返回缺失字段列表"""
@@ -158,6 +195,9 @@ def parse_supplement_text(text: str, current_data: dict) -> dict:
 def request_order_info(extracted_data: str, missing_fields: str) -> str:
     """当订单必填字段缺失时，向用户请求补充信息。此工具会暂停执行等待用户输入。
 
+    仅在用户明确要求创建/修改订单时使用；查询、计算、看库存等只读任务不要调用，
+    否则会给用户弹一个不要的"补充订单信息"卡片并挂住会话。
+
     Args:
         extracted_data: 当前已提取的订单数据JSON字符串
         missing_fields: 缺失字段列表JSON字符串，例如 ["partId", "quantity"]
@@ -174,6 +214,18 @@ def request_order_info(extracted_data: str, missing_fields: str) -> str:
         missing = json.loads(missing_fields) if isinstance(missing_fields, str) else missing_fields
     except json.JSONDecodeError:
         missing = []
+
+    allowed, reason = order_interrupt_allowed(data, missing)
+    if not allowed:
+        agent_logger.info(f"Order info interrupt skipped: {reason}")
+        return json.dumps({
+            "interrupt_skipped": True,
+            "reason": reason,
+            "guidance": (
+                "已跳过「请补充订单信息」中断：这是只读/查询/计算任务，不应向用户索要订单字段。"
+                "请直接用已取到的工具结果回答。只有用户明确要求创建或修改订单时，才用本工具补字段。"
+            ),
+        }, ensure_ascii=False)
 
     agent_logger.info(f"Requesting order info supplement. Missing: {missing}")
 
