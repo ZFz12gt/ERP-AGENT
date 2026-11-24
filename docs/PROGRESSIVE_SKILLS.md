@@ -72,7 +72,7 @@ runtime:
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m unittest src.test.test_progressive_skills src.test.test_sandbox_lifecycle src.test.test_hybrid_review src.test.test_jev_router src.test.test_memory_integration -q
+.venv/Scripts/python.exe -m unittest src.test.test_progressive_skills src.test.test_sandbox_lifecycle src.test.test_hybrid_review src.test.test_memory_integration -q
 .venv/Scripts/python.exe -m src.test.test_memory_layer
 
 # 技能自检（frontmatter / runtime 入口 / 正文引用的文件是否真实存在）
@@ -80,20 +80,22 @@ cd backend
 # 披露成本与选择准确率对照实验（--budget-only 不调用模型）
 .venv/Scripts/python.exe -m evals.skills.run --limit 5```
 
-本次结果：`src/test` 共 128 项通过（7 项跳过），其中 `test_progressive_skills` 19 项，5 项覆盖 `run_skill`（参数白名单、越界拒绝、真实子进程跑通产物落盘）。覆盖真实 LangChain 同步/异步图、DeepAgents 主 Agent 委派到子 Agent 后按需读取、三层内容进入提示的时机、中文路径、分页及路径拒绝。
+本次结果：`python -m unittest discover -s src/test` 全部通过（7 项跳过），其中 `test_progressive_skills` 19 项，5 项覆盖 `run_skill`（参数白名单、越界拒绝、真实子进程跑通产物落盘）。覆盖真实 LangChain 同步/异步图、DeepAgents 主 Agent 委派到子 Agent 后按需读取、三层内容进入提示的时机、中文路径、分页及路径拒绝。
 
 图执行使用脚本化模型和内存 Store；本次未运行真实模型、MongoDB、Docker 的端到端组合，因此测试证明链路与边界，不证明线上技能选择准确率。
 
 `evals/skills/run.py --budget-only` 读取当前 `src/skills` 实测：全量注入 6,606 字符，只给目录 1,418 字符（省 79%）。
 
-准确率对照（全部 46 条任务：8 个技能各 3~5 条 + 9 条负例；OpenAI 兼容端点，temperature=0，连续 3 次结果一致）：
+准确率对照（全部 46 条任务：8 个技能各 3~5 条 + 9 条负例；OpenAI 兼容端点，单次运行）：
 
 | 臂 | 选对技能 | system 字符 | tokens | 耗时 |
 |---|---:|---:|---:|---:|
-| full（全量注入） | 40/46 | 6,441 | 130,984 | 22,268ms |
-| index（只给目录） | **46/46** | 1,430 | **27,937** | 22,661ms |
+| full（全量注入） | 45/46 | 6,441 | 129,190 | 78,628ms |
+| index（只给目录） | 45/46 | 1,430 | **28,516** | 76,206ms |
 
-分组看差异：full 的 6 条错题集中在 `supplier-analysis`（5 条只对 2 条，错答成 `procurement-analysis`）与负例（9 条错 3 条，直接把工具名当成技能名）。index 两组都是满分。
+两臂准确率持平，token 约为 1/4.5。两臂错的题不同：full 错 `report-generator`（答成 `procurement-analysis`），
+index 错 `web-scraper`（答成 `web-content-fetcher`）。“全量注入会把工具名当技能”是上一个模型上的现象，
+换模型后不成立，因此只写“省 token、准确率不降”，不写“准确率提升”。
 
 ```bash
 .venv/Scripts/python.exe -m evals.skills.run --base-url <端点地址> --model <模型名>
