@@ -24,7 +24,16 @@ from src.mcp_server.tools.inventory_tools import register_inventory_tools
 # 创建 MCP Server 实例
 mcp = FastMCP(
     name="ERP-Procurement-MCP",
-    instructions="摩托车零部件采购管理系统 MCP 网关，提供供应商、零部件、订单、库存查询和管理能力。",
+    instructions=(
+        "摩托车零部件采购管理系统 MCP 网关，提供供应商、零部件、订单、库存查询和管理能力。"
+        "所有工具返回同一个信封 JSON："
+        "{ok, code, error_type, message, hint, data, meta, artifacts}，空字段不输出。"
+        "ok=true 时读 data；分页接口的 meta 里有 total/returned，用它判断要不要翻页。"
+        "ok=false 时先看 error_type：param=参数写错了，按 hint 修正后重试；"
+        "business=ERP 明确拒绝（如编码重复、库存不足、状态非法），先查证再换策略，不要原样重发；"
+        "system=后端不可用或工具内部异常，hint 里会说明是否值得重试一次。"
+        "meta.truncated=true 表示结果被裁剪，需要全量请翻页或收窄查询条件。"
+    ),
 )
 
 # 注册所有工具
