@@ -210,7 +210,7 @@ Docker 给 tmpfs 默认补的 `noexec` 会让它们加载失败。
 
 ### 7. 默认 37 个显式注册工具
 - **23 个 MCP 工具**：供应商(5) + 零部件(5) + 订单(7) + 库存(6)
-- **8 个自定义工具**：chart_generator, web_search, web_fetch, request_order_info, download_sandbox_file, list_sandbox_files, generate_document, generate_table_report
+- **8 个自定义工具**：generate_chart, web_search, web_fetch, request_order_info, download_sandbox_file, list_sandbox_files, generate_document, generate_table_report
 - **2 个记忆工具**：read_memory、remember；`MEMORY_TOOLS_ENABLED=false` 时不注册。
 - **4 个技能工具**：list_skills、read_skill、read_skill_resource（渐进披露）+ run_skill（执行声明了 runtime 的技能），技能自检见 `evals/skills/lint.py`。
 
@@ -413,6 +413,11 @@ ERP_BASE_URL=http://localhost:8081
 # MCP Server 地址（本地）
 MCP_SERVER_URL=http://localhost:9000
 
+# MCP 工具输出预算（一般不用改）
+MCP_RESULT_MAX_TOKENS=3000
+MCP_RESULT_MAX_CHARS=8000
+MCP_MAX_PAGE_SIZE=100
+
 # 沙箱 Docker 镜像
 SANDBOX_IMAGE=python:3.11-slim
 
@@ -520,6 +525,12 @@ MongoDB → Docker沙箱 → MCP Server(:9000) → Backend API(:8000) → Fronte
 
 ### 6. MCP 协议解耦
 Agent 不直接调用 ERP API，而是通过 MCP Server 提供的 23 个标准化工具交互。MCP 层可独立部署、独立扩展，Agent 侧无需关心 ERP 接口细节。
+
+工具返回同一个信封 `{ok, code, error_type, message, hint, data, meta, artifacts}`（空字段不输出、紧凑序列化），实现在 `backend/src/mcp_server/tool_result.py`：
+
+- **异常三层**：`param` 参数在出站前就被拒绝，不发请求；`business` 透传 ERP 原始错误并附处置建议；`system` 只回可读摘要，traceback 进日志。每层带一句 `hint`，模型据此决定改参数、换策略还是重试。
+- **输出预算**：按 3000 token / 8000 字符（中文约 1.5 token/字）控制，超限依次压分页（保留 `total` 供翻页）→ 截超长字段 → 头尾预览，每一级都保证 JSON 可解析。
+- **耗时**写结构化日志，不进返回体；分页接口补 `meta.total/returned`，模型才判断得出要不要翻页。
 
 ### 7. MongoDB 全链路持久化
 - **MongoDBSaver**：LangGraph Checkpointer（会话状态持久化）
