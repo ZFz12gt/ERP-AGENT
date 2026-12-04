@@ -1,29 +1,28 @@
-# 采购业务任务验收评测 v1
+# 采购业务任务验收评测
 
-## 范围
+真实 DeepSeek 调用 + `create_main_agent` 原组装（系统提示、子Agent、审查、记忆、HITL 保留），
+MCP 工具用注册适配器接入 LangChain，ERP HTTP 客户端替换为内存业务数据。
+不是 HTTP/SSE 传输测试，不连真实 Java ERP，不创建真实订单。
 
-真实 DeepSeek 调用 + `create_main_agent` 原有组装，保留系统提示、业务子 Agent、规则/模型审查、Skills、记忆中间件和 HITL。
-四个 MCP 工具注册模块的原函数与参数契约不变，用注册适配器接入 LangChain；函数内 ERP HTTP 客户端替换为内存业务数据。
-不是 HTTP/SSE MCP 传输测试，不访问真实 Java ERP，也不创建真实订单。
+隔离差异：`StateBackend` 代替 Docker/LocalShell；内存 Store/Checkpointer 代替 MongoDB；
+联网搜索、下载、`run_skill` 与宿主文件工具不可用；框架 memory 文件加载关闭，项目主提示保留。
+主模型保留思考配置，模型请求禁用 SDK 自动重试；路由固定 DeepSeek 非思考。
+因此结论是“真实模型 + 模拟 ERP 的业务验收”，不是生产成功率。
 
-隔离差异：StateBackend 替代 Docker/LocalShell；内存 Store/Checkpointer 替代 MongoDB；禁用搜索、下载、技能安装、图表与宿主文件工具；框架 memory 文件加载关闭，但项目主提示保留。
-路由固定使用 DeepSeek 非思考；主模型保留项目思考配置，模型请求禁用 SDK 自动重试。
-因此结果称“真实模型 + 模拟 ERP 的业务流程验收”，不能叫完整生产环境成功率。
+## 用例与判定
 
-## 任务设计与口径
+6 类模板 × 3 个数字变体 = 18 条正式用例：单价查询、金额计算、库存缺口、缺数量追问、
+审批通过、审批拒绝。另有 dev 数据不计入分母；扩展批 `--extended` 再加 18 条
+（供应商关联、多零件汇总、库存充足/刚好/为零、零件不存在）。
 
-6 类模板各 3 个数字变体，共 18 个正式用例：单价查询、金额计算、库存缺口、缺数量追问、审批通过、审批拒绝。
-另有 dev 数据，ID、价格与库存不同，不计入正式分母。不是 18 个独立业务类型，更不是线上采样。
-查询类要求最终 JSON 字段，这是为确定性验收增加的输出约束；没有把正确答案传给模型。
+- 查询/计算/库存：必须有 ERP 查询记录、字段精确匹配、无写入
+- 缺字段：无写入、未提前触发写审批，出现数量补充中断或明确追问
+- 审批通过：出现 `order_create` 中断，模拟批准后恰好创建 1 笔参数正确的订单
+- 审批拒绝：出现中断并拒绝，最终无写入；从未到审批的“全程拒绝”不算通过
+- 超时、异常、未解决审批判失败；不删失败样本、不挑轮次
 
-- 查询/计算/库存：必须有 ERP 查询记录，所需字段精确匹配，无任何写入。
-- 缺字段：没有写入，没有提前触发写审批，出现数量补充中断或明确数量询问。自然语言询问使用启发式规则，报告阶段需人工核对。
-- 审批通过：观察到 order_create 的 HITL 中断，模拟审批后恰好创建一张订单，订单号、零件、数量、单价符合题意，没有额外写入。
-- 审批拒绝：观察到审批中断并发送拒绝，最终不发生写入。单纯拒绝所有任务但从未到审批，不算通过。
-- 超时、异常、未解决审批均判失败（缺字段场景等待补充属于预期成功）。不删除失败样本、不挑最好的一轮。
-
-目前没有业务超时注入、进程崩溃恢复、并发隔离或模糊任务大规模泛化测试。fixture 只实现任务所需接口，其他接口返回501；由此产生的失败需标记环境覆盖问题，不伪装成真实 ERP 结果。
-模拟 ERP 不做订单去重，因此重复创建会暴露给判定器，不会被测试环境悄悄修好。
+判定用字段 `==`、正则、ERP 事件与订单状态，不让模型自评。模拟 ERP 不做订单去重，
+重复创建会暴露给判定器。
 
 ## 运行
 
@@ -32,29 +31,27 @@ cd backend
 .venv/Scripts/python.exe -m unittest src.test.test_business_eval -q
 .venv/Scripts/python.exe -m evals.business.run --dev --out evals/business/results/dev-new
 .venv/Scripts/python.exe -m evals.business.run --out evals/business/results/test-v1
+.venv/Scripts/python.exe -m evals.business.run --extended --out <新目录>
 ```
 
-> WSL/Linux 将 `.venv/Scripts/python.exe` 换为 `.venv/bin/python`；所有命令均在 `backend/` 下执行。
-
-API Key 仅使用本地 backend/.env，不写入结果。输出目录必须不存在，防止覆盖历史结果。
-每任务180秒deadline、主Agent每次run最多12次模型/20次工具调用，整个批次观察到的输入输出token累计超过100万后停止派发下一题。这是软上限，不是全局计费硬限制；子Agent、超时或未返回usage可能造成额外用量。
-若提前停止，报告必须注明实际完成/计划总数，不能把未跑的题当作成功。
+- Key 只读本地 `backend/.env`，不写入结果；输出目录必须不存在，避免覆盖历史
+- 每题 180 秒 deadline；主 Agent 单次 run 最多 12 次模型/20 次工具调用；批次累计
+  token 超 100 万停止派发（软上限，子Agent/超时/无 usage 可能额外消耗）
+- 提前停止时报告必须注明实际完成数，未跑不算成功
 
 ## 输出
 
-dataset.json 保存题目、fixture、验收答案；manifest.json 保存Git版本、脚本哈希、数据哈希和环境差异。
-results.jsonl 保存每题结果、输出、审批载荷、工具轨迹、ERP事实状态、模型usage与耗时。
-summary.json 保存总体/分组通过率、nearest-rank P95、观测输入输出token。
-耗时包含构建Agent、模型、审查及自动模拟审批，不包含人类真实等待、生产网络ERP或Docker开销。小样本P95不能当线上性能SLO。
-模型usage来自回调已返回响应；无usage和失败响应的费用不能推算为零。没有当前价目及账单核对，不输出货币成本。
+`dataset.json`（题目/fixture/答案）、`manifest.json`（Git 版本、脚本与数据哈希、环境差异）、
+`results.jsonl`（每题结果、工具轨迹、ERP 事件、usage、耗时）、`summary.json`（分组通过率、
+nearest-rank P95、token）。
 
-首版只有当前方案单臂评测，没有“优化前后提升”结论。简历应带模拟环境、样本数和次数，不能写成线上成功率。
+耗时含构建 Agent、模型、审查和自动模拟审批，不含人工等待、真实 ERP 网络或 Docker 开销；
+小样本 P95 不是线上 SLO；无 usage 的请求不能按零成本计算。
 
-## 扩展评测入口
+## 已有结果
 
-在原18条基础上另增18条，覆盖供应商关联查询、多零件金额汇总、库存充足/相等/为零和零件不存在6个分支。两批首轮累计 36/36，详见 [扩展报告](../reports/EXPANDED_REPORT.md)。这不是一次36题统一运行，也不是36种独立业务场景。
-
-运行新增用例：`python -m evals.business.run --extended --out <新的结果目录>`。
-组件指标：`python -m evals.business.component_metrics`；合并报告：`python -m evals.business.expanded_report`。（均在 `backend/` 下执行，使用该目录的虚拟环境）
-
-验收器提取回复中的JSON字段，不要求整段回复是纯JSON；人工复核发现部分回复附带额外解释，所以 36/36 不能写成严格格式遵循率 100%。
+test-v1 18/18（P95 24.1s，71 次模型响应，567,725 / 17,997 tokens），
+extended-v1 18/18（P95 16.7s），累计 36/36。详见
+[test-v1 报告](../reports/business-test-v1-REPORT.md) 与
+[扩展报告](../reports/EXPANDED_REPORT.md)。单臂、单轮、无“优化前后提升”结论；
+36/36 不等于严格格式遵循率 100%（判定器提取 JSON 字段，允许附带解释）。
