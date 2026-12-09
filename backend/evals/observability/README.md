@@ -31,6 +31,9 @@ cd backend
 `results/latest.json`：`summary`（总量/分位/状态分布/token/耗时占比）+ `traces`（每条对话的
 span、工具、token）。
 
+三份数据均随仓库发布（无正文、无密钥，只有元数据）：`latest.json`（一次采集）、
+`two_runs.json`（复测对比）、`last_cases.json`（客户端侧时延与事件序列）。
+
 注意：
 
 - 事件型 span（`request.first_token`、`memory.inject` 等）耗时在 `metadata.duration_ms`，

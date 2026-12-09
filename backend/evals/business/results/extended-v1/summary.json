@@ -1,0 +1,51 @@
+{
+  "overall": {
+    "passed": 18,
+    "total": 18,
+    "pass_rate": 1.0,
+    "p95_seconds_nearest_rank": 16.73
+  },
+  "categories": {
+    "exact_stock": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 10.119
+    },
+    "multi_total": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 16.73
+    },
+    "not_found": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 15.357
+    },
+    "sufficient": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 9.394
+    },
+    "supplier": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 9.899
+    },
+    "zero_stock": {
+      "passed": 3,
+      "total": 3,
+      "pass_rate": 1.0,
+      "p95_seconds_nearest_rank": 9.71
+    }
+  },
+  "model_responses": 70,
+  "responses_missing_usage": 0,
+  "input_tokens": 528430,
+  "output_tokens": 12692,
+  "preapproval_write_attempts": 0
+}

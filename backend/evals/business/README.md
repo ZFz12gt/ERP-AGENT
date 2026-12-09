@@ -55,3 +55,8 @@ extended-v1 18/18（P95 16.7s），累计 36/36。详见
 [test-v1 报告](../reports/business-test-v1-REPORT.md) 与
 [扩展报告](../reports/EXPANDED_REPORT.md)。单臂、单轮、无“优化前后提升”结论；
 36/36 不等于严格格式遵循率 100%（判定器提取 JSON 字段，允许附带解释）。
+
+原始数据已入库：`results/{test-v1,extended-v1}/` 下的 `dataset.json`（题目＋fixture＋答案）、
+`manifest.json`（Git 基线/哈希/环境差异）、`results.jsonl`（逐题轨迹与 usage）、`summary.json`。
+报告可用 `python -m evals.business.report` / `-m evals.business.expanded_report` 从这些文件重新生成，
+不需要模型额度。索引见 [../README.md](../README.md)。

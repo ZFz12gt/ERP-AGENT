@@ -1,0 +1,305 @@
+{
+  "generated_at": "2026-11-24T08:36:23+00:00",
+  "summary": {
+    "trace_count": 4,
+    "status": {
+      "completed": 3,
+      "interrupted": 1
+    },
+    "observations": 278,
+    "observation_names": {
+      "agent.step": 165,
+      "model.call": 20,
+      "skills.catalog": 14,
+      "memory.refresh": 14,
+      "memory.inject": 14,
+      "grader.end": 6,
+      "grader.start": 6,
+      "review.decision": 6,
+      "request.first_token": 4,
+      "sandbox.health": 4,
+      "request.lock_wait": 4,
+      "erp.request": 4,
+      "tool.supplier_get": 3,
+      "tool.part_search": 2,
+      "tool.part_page": 2,
+      "tool.part_by_supplier": 2,
+      "tool.supplier_page": 2,
+      "tool.supplier_query": 2,
+      "model.router": 2,
+      "hitl.interrupt": 1,
+      "tool.inventory_page": 1
+    },
+    "model_calls": 22,
+    "router_calls": 2,
+    "tool_calls": 14,
+    "tool_calls_redundant": 5,
+    "input_tokens": 198237,
+    "output_tokens": 7113,
+    "root_ms": {
+      "p50": 25167.3,
+      "max": 39632.8
+    },
+    "model_call_ms": {
+      "p50": 3168.0,
+      "p95": 6627.0,
+      "max": 8248.0
+    },
+    "tool_ms": {
+      "p50": 819.0,
+      "max": 986.0
+    },
+    "first_token_ms": {
+      "p50": 3136.4,
+      "max": 8279.2
+    },
+    "model_time_ratio_p50": 0.9,
+    "payload_empty_observations": 278,
+    "environments": [
+      "development"
+    ]
+  },
+  "traces": [
+    {
+      "trace_id": "f18d5a3149f78b440a01dd15beedb81f",
+      "thread_id": "t-obs-1",
+      "status": "completed",
+      "duration_ms": 5915.7,
+      "client_total_ms": 6189.0,
+      "transport_overhead_ms": 273.3,
+      "observations": 36,
+      "generations": 3,
+      "router_calls": 1,
+      "models": [],
+      "tools": [],
+      "duplicate_tools": {},
+      "tool_ms": {},
+      "first_token_ms": 3136.4,
+      "lock_wait_ms": 0.0,
+      "model_time_ratio": 0.799,
+      "input_tokens": 13697,
+      "output_tokens": 388,
+      "gen_ms": [
+        2525.0,
+        1942.0,
+        257.0
+      ],
+      "events": {
+        "agent.step": {
+          "failed": false
+        },
+        "grader.end": {
+          "iteration": 0,
+          "satisfied": true
+        },
+        "skills.catalog": {
+          "success": true
+        },
+        "memory.inject": {
+          "characters": 9
+        },
+        "memory.refresh": {
+          "success": true
+        },
+        "review.decision": {
+          "review": true
+        },
+        "sandbox.health": {
+          "success": true
+        }
+      }
+    },
+    {
+      "trace_id": "780c1eea35fd12ad3ee7c513e7d543c9",
+      "thread_id": "t-obs-2",
+      "status": "completed",
+      "duration_ms": 25167.3,
+      "client_total_ms": 25181.9,
+      "transport_overhead_ms": 14.6,
+      "observations": 80,
+      "generations": 7,
+      "router_calls": 1,
+      "models": [],
+      "tools": [
+        "tool.supplier_get",
+        "tool.part_search",
+        "tool.inventory_page"
+      ],
+      "duplicate_tools": {},
+      "tool_ms": {
+        "tool.supplier_get": 553.0,
+        "tool.part_search": 875.0,
+        "tool.inventory_page": 878.0
+      },
+      "first_token_ms": 2634.6,
+      "lock_wait_ms": 0.0,
+      "model_time_ratio": 0.933,
+      "input_tokens": 56997,
+      "output_tokens": 2263,
+      "gen_ms": [
+        3298.0,
+        4234.0,
+        3841.0,
+        5785.0,
+        3544.0,
+        2513.0,
+        269.0
+      ],
+      "events": {
+        "agent.step": {
+          "failed": false
+        },
+        "grader.end": {
+          "iteration": 0,
+          "satisfied": false
+        },
+        "skills.catalog": {
+          "success": true
+        },
+        "memory.refresh": {
+          "success": true
+        },
+        "memory.inject": {
+          "characters": 9
+        },
+        "review.decision": {
+          "review": true
+        },
+        "sandbox.health": {
+          "success": true
+        }
+      }
+    },
+    {
+      "trace_id": "2b817ec46c6513fbe562439966a835de",
+      "thread_id": "t-obs-3",
+      "status": "completed",
+      "duration_ms": 39632.8,
+      "client_total_ms": 39666.5,
+      "transport_overhead_ms": 33.7,
+      "observations": 112,
+      "generations": 8,
+      "router_calls": 0,
+      "models": [],
+      "tools": [
+        "tool.part_page",
+        "tool.part_page",
+        "tool.part_by_supplier",
+        "tool.supplier_get",
+        "tool.supplier_get",
+        "tool.part_by_supplier",
+        "tool.supplier_page",
+        "tool.supplier_page",
+        "tool.supplier_query",
+        "tool.supplier_query"
+      ],
+      "duplicate_tools": {
+        "tool.part_page": 2,
+        "tool.part_by_supplier": 2,
+        "tool.supplier_get": 2,
+        "tool.supplier_page": 2,
+        "tool.supplier_query": 2
+      },
+      "tool_ms": {
+        "tool.part_page": 571.0,
+        "tool.part_by_supplier": 978.0,
+        "tool.supplier_get": 986.0,
+        "tool.supplier_page": 564.0,
+        "tool.supplier_query": 819.0
+      },
+      "first_token_ms": 8279.2,
+      "lock_wait_ms": 0.0,
+      "model_time_ratio": 0.917,
+      "input_tokens": 87635,
+      "output_tokens": 2805,
+      "gen_ms": [
+        2588.0,
+        3972.0,
+        8248.0,
+        6627.0,
+        2459.0,
+        4777.0,
+        2962.0,
+        4730.0
+      ],
+      "events": {
+        "agent.step": {
+          "failed": false
+        },
+        "grader.end": {
+          "iteration": 0,
+          "satisfied": false
+        },
+        "skills.catalog": {
+          "success": true
+        },
+        "memory.refresh": {
+          "success": true
+        },
+        "memory.inject": {
+          "characters": 9
+        },
+        "review.decision": {
+          "review": true
+        },
+        "sandbox.health": {
+          "success": true
+        }
+      }
+    },
+    {
+      "trace_id": "19d3ad4b38527db490f616c1331451f3",
+      "thread_id": "t-obs-4",
+      "status": "interrupted",
+      "duration_ms": 14687.0,
+      "client_total_ms": 14703.6,
+      "transport_overhead_ms": 16.6,
+      "observations": 50,
+      "generations": 4,
+      "router_calls": 0,
+      "models": [],
+      "tools": [
+        "tool.part_search"
+      ],
+      "duplicate_tools": {},
+      "tool_ms": {
+        "tool.part_search": 803.0
+      },
+      "first_token_ms": 1847.7,
+      "lock_wait_ms": 0.0,
+      "model_time_ratio": 0.938,
+      "input_tokens": 39908,
+      "output_tokens": 1657,
+      "gen_ms": [
+        3168.0,
+        2994.0,
+        5449.0,
+        2163.0
+      ],
+      "events": {
+        "agent.step": {
+          "failed": true
+        },
+        "skills.catalog": {
+          "success": true
+        },
+        "memory.refresh": {
+          "success": true
+        },
+        "memory.inject": {
+          "characters": 182
+        },
+        "grader.end": {
+          "iteration": 0,
+          "satisfied": false
+        },
+        "review.decision": {
+          "review": true
+        },
+        "sandbox.health": {
+          "success": true
+        }
+      }
+    }
+  ]
+}

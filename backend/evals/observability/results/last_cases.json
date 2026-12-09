@@ -1,0 +1,87 @@
+[
+  {
+    "user_id": "obs-1",
+    "thread_id": "t-obs-1",
+    "message": "你好，用一句话介绍你能做什么",
+    "status": "completed",
+    "error": null,
+    "first_token_ms": 3409.5,
+    "total_ms": 6189.0,
+    "token_chars": 1038,
+    "event_counts": {
+      "thinking": 2,
+      "phase": 4,
+      "token": 29,
+      "tool_start": 1,
+      "tool_args": 307,
+      "tool_result": 1,
+      "tool_end": 1,
+      "review_result": 1,
+      "done": 1
+    }
+  },
+  {
+    "user_id": "obs-2",
+    "thread_id": "t-obs-2",
+    "message": "查一下火花塞的采购价和库存，如果低于安全库存告诉我差多少",
+    "status": "completed",
+    "error": null,
+    "first_token_ms": 2648.7,
+    "total_ms": 25181.9,
+    "token_chars": 21448,
+    "event_counts": {
+      "thinking": 2,
+      "phase": 7,
+      "token": 569,
+      "tool_start": 5,
+      "tool_args": 900,
+      "tool_result": 5,
+      "tool_end": 5,
+      "review_result": 2,
+      "done": 1
+    }
+  },
+  {
+    "user_id": "obs-3",
+    "thread_id": "t-obs-3",
+    "message": "对比华信汽配和恒达摩擦材料的信用评级与供货能力，用表格输出",
+    "status": "completed",
+    "error": null,
+    "first_token_ms": 8313.0,
+    "total_ms": 39666.5,
+    "token_chars": 29475,
+    "event_counts": {
+      "thinking": 2,
+      "phase": 7,
+      "tool_start": 12,
+      "tool_args": 789,
+      "tool_result": 12,
+      "tool_end": 12,
+      "token": 773,
+      "review_result": 2,
+      "done": 1
+    }
+  },
+  {
+    "user_id": "obs-2",
+    "thread_id": "t-obs-4",
+    "message": "帮我创建一个采购订单：orderNumber PO-TRACE-001，采购火花塞 100 个，单价 12.5",
+    "status": "interrupted",
+    "error": null,
+    "first_token_ms": 1864.1,
+    "total_ms": 14703.6,
+    "token_chars": 11180,
+    "event_counts": {
+      "thinking": 2,
+      "phase": 4,
+      "token": 259,
+      "tool_start": 3,
+      "tool_args": 512,
+      "tool_result": 2,
+      "tool_end": 2,
+      "review_result": 1,
+      "interrupt": 1,
+      "done": 1
+    }
+  }
+]

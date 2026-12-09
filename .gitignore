@@ -34,8 +34,10 @@ next-env.d.ts
 download/
 backend/src/download/
 
-# ============ 评测跑数结果（可重新生成，不入库）============
-backend/evals/**/results/
+# ============ 评测跑数结果：数据入库，重复的 markdown 报告不入库 ============
+# README 里的数字要能核对，所以 dataset/manifest/results.jsonl/summary 都提交；
+# 同一份 markdown 报告在 backend/evals/reports/ 下已有，这里不重复存。
+backend/evals/**/results/**/*.md
 
 # ============ 日志 ============
 *.log

@@ -258,7 +258,10 @@ MCP Server 要先于**第一条对话**就绪：Agent 在首次请求时构建�
 | 记忆检索 R@5 | 默认上限 200：50/200 条为 1.000；500 条只剩 200 条，R@5 0.067；上限放到 500 后回到 1.000（MRR 0.983） | 合成数据 30 条查询 |
 
 报告由脚本从 `results.jsonl` 生成，判定用字段/事件精确比对，不让模型自评。
-详见 [业务评测说明](backend/evals/business/README.md)、
+**原始数据随仓库发布**（`backend/evals/**/results/`：dataset / manifest / results.jsonl / summary，
+无密钥、无真实客户数据），报告可用 `python -m evals.business.report` 等命令从数据重新生成，不花额度。
+索引见 [evals/README.md](backend/evals/README.md)，业务口径见
+[业务评测说明](backend/evals/business/README.md)、
 [验收报告](backend/evals/reports/business-test-v1-REPORT.md)、
 [扩展报告](backend/evals/reports/EXPANDED_REPORT.md)。
 
