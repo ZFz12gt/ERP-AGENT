@@ -4,22 +4,20 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](backend/requirements.txt)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](frontend/package.json)
-[![tests](https://img.shields.io/badge/tests-158%20passed-brightgreen.svg)](backend/src/test)
+[![tests](<https://img.shields.io/badge/tests-158%20passed-brightgreen.svg>)](backend/src/test)
 
 基于 DeepAgent + LangGraph + MCP 的摩托车零部件采购 Agent。按 Harness Engineering 的
 **Planning → Executing → Review → Result** 组织执行，前端实时展示阶段、待办、工具调用与审批中断。
 
-<!--
-界面截图/动图放这里（录好后取消注释，图片放 docs/images/）：
-
-| 一次完整对话 | HITL 审批 |
+| 一次完整对话：阶段条 + 工具卡片 + 评审通过 | HITL 人工审批：中断、校验字段、批准/拒绝 |
 |---|---|
-| <img src="docs/images/chat.png" width="420"> | <img src="docs/images/approval.png" width="420"> |
-| <img src="docs/images/chart.png" width="420"> | <img src="docs/images/download.png" width="420"> |
--->
+| <img src="docs/images/chat.png" width="460"> | <img src="docs/images/approval.png" width="460"> |
 
-> 没装 ERP、没装 MongoDB、没有 Docker 也能看到界面和完整链路：`./start_local.sh --demo --with-frontend`
-> 会起假 ERP（`demo/mock_erp.py`）+ MCP Server + 后端 + 前端，只需一个模型 Key。
+<details>
+<summary>欢迎页 / 能力入口</summary>
+
+<img src="docs/images/welcome.png" width="880">
+</details>
 
 ## 功能
 
@@ -32,16 +30,16 @@
 
 ## 技术栈
 
-| 层 | 技术 |
-|---|---|
-| LLM | OpenAI 兼容端点，默认 DeepSeek（`ChatDeepSeek`，主 Agent 开思考，grader/路由关思考） |
-| Agent | DeepAgent 0.7.x + LangGraph 1.2+（中断/恢复、子Agent、checkpoint） |
-| 工具协议 | FastMCP + SSE，23 个 ERP 工具，统一返回信封 |
-| Web | FastAPI + Uvicorn，SSE 流式响应 |
-| 前端 | Next.js 16 + React 19 + TailwindCSS 4 |
-| 存储 | MongoDB（Motor/PyMongo）+ LangGraph MongoDBSaver / MongoDBStore |
-| 沙箱 | Docker SDK，只读根文件系统 + tmpfs + seccomp 等加固 |
-| 图表 | Matplotlib + Pandas |
+| 层       | 技术                                                                                   |
+| -------- | -------------------------------------------------------------------------------------- |
+| LLM      | OpenAI 兼容端点，默认 DeepSeek（`ChatDeepSeek`，主 Agent 开思考，grader/路由关思考） |
+| Agent    | DeepAgent 0.7.x + LangGraph 1.2+（中断/恢复、子Agent、checkpoint）                     |
+| 工具协议 | FastMCP + SSE，23 个 ERP 工具，统一返回信封                                            |
+| Web      | FastAPI + Uvicorn，SSE 流式响应                                                        |
+| 前端     | Next.js 16 + React 19 + TailwindCSS 4                                                  |
+| 存储     | MongoDB（Motor/PyMongo）+ LangGraph MongoDBSaver / MongoDBStore                        |
+| 沙箱     | Docker SDK，只读根文件系统 + tmpfs + seccomp 等加固                                    |
+| 图表     | Matplotlib + Pandas                                                                    |
 
 ## 架构
 
@@ -73,20 +71,20 @@ Next.js :3000 ──HTTP/SSE──> FastAPI :8000
 
 ### 中间件栈（`create_main_agent` 注册顺序）
 
-| # | 中间件 | 职责 |
-|---|---|---|
-| 1 | SandboxHealthMiddleware | 沙箱健康检查 + 重建 + 文件回填 |
-| 2 | HarnessPhaseMiddleware | 阶段状态机 + 规则/模型混合路由 + rubric 注入 |
-| 3 | ContextInjectionMiddleware | 用户上下文注入 |
-| 4 | WarmMemoryMiddleware | 注入偏好 + 最近 N 条情节（带缓存，写入失效） |
-| 5 | ProgressiveSkillsMiddleware | 技能目录（元数据）渐进披露 |
-| 6 | SkillsSyncMiddleware | 技能文件到沙箱的增量同步 |
-| 7 | MemoryUpdateMiddleware | 偏好合并 + 情节归档（`after_agent`） |
-| 8 | SandboxCircuitBreakerMiddleware | 沙箱熔断（连续失败后暂停重建） |
-| 9 | SafeRubricMiddleware | 基于框架 RubricMiddleware 的 grader 评审 |
-| 10 | ReviewExecutionGate | 按工具记录升级评审（逆序先于 grader 执行） |
-| 11 | ModelCallLimitMiddleware | 模型调用上限（默认 50） |
-| 12 | ToolCallLimitMiddleware | 工具调用上限（默认 30） |
+| #  | 中间件                          | 职责                                         |
+| -- | ------------------------------- | -------------------------------------------- |
+| 1  | SandboxHealthMiddleware         | 沙箱健康检查 + 重建 + 文件回填               |
+| 2  | HarnessPhaseMiddleware          | 阶段状态机 + 规则/模型混合路由 + rubric 注入 |
+| 3  | ContextInjectionMiddleware      | 用户上下文注入                               |
+| 4  | WarmMemoryMiddleware            | 注入偏好 + 最近 N 条情节（带缓存，写入失效） |
+| 5  | ProgressiveSkillsMiddleware     | 技能目录（元数据）渐进披露                   |
+| 6  | SkillsSyncMiddleware            | 技能文件到沙箱的增量同步                     |
+| 7  | MemoryUpdateMiddleware          | 偏好合并 + 情节归档（`after_agent`）       |
+| 8  | SandboxCircuitBreakerMiddleware | 沙箱熔断（连续失败后暂停重建）               |
+| 9  | SafeRubricMiddleware            | 基于框架 RubricMiddleware 的 grader 评审     |
+| 10 | ReviewExecutionGate             | 按工具记录升级评审（逆序先于 grader 执行）   |
+| 11 | ModelCallLimitMiddleware        | 模型调用上限（默认 50）                      |
+| 12 | ToolCallLimitMiddleware         | 工具调用上限（默认 30）                      |
 
 DeepAgents 还会自动加入文件系统、Todo、子Agent、摘要压缩等内置中间件。
 
@@ -139,12 +137,12 @@ DeepAgents 还会自动加入文件系统、Todo、子Agent、摘要压缩等内
 
 ### 记忆（单层）
 
-| 内容 | 存储 | 上限/策略 |
-|---|---|---|
-| 稳定偏好（输出格式/图表/货币/语言） | `("user-preferences", user_id)` | 每轮注入；规则抽取，零 LLM 调用 |
-| 显式备注（`remember`） | 同一偏好文档的 `notes` | 最多 20 条，注入 3 条，同 key 覆盖 |
-| 情节摘要 | `("memories", user_id, "episodic")`，一会话一条 | 每人最多 200 条，注入最近 5 条（7 天内，单条 160 字符） |
-| 更早历史 | 同一 Store | `read_memory` 按需检索（子串/二元组命中，非 BM25） |
+| 内容                                | 存储                                              | 上限/策略                                               |
+| ----------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
+| 稳定偏好（输出格式/图表/货币/语言） | `("user-preferences", user_id)`                 | 每轮注入；规则抽取，零 LLM 调用                         |
+| 显式备注（`remember`）            | 同一偏好文档的 `notes`                          | 最多 20 条，注入 3 条，同 key 覆盖                      |
+| 情节摘要                            | `("memories", user_id, "episodic")`，一会话一条 | 每人最多 200 条，注入最近 5 条（7 天内，单条 160 字符） |
+| 更早历史                            | 同一 Store                                        | `read_memory` 按需检索（子串/二元组命中，非 BM25）    |
 
 注入文本按 `MEMORY_WARM_CACHE_SECONDS`（默认 60s）缓存、写入即失效，体积与存储条数无关。
 写入是一次读-改-写，不是事务。当前会话状态由 checkpointer 管理，与记忆模块无关。
@@ -172,28 +170,28 @@ runtime:
 
 ### 持久化
 
-| 数据 | 实现 | 位置 |
-|---|---|---|
-| 会话列表 / 展示消息 / 阶段 trace | `MongoStorage` | `erp_agent.conversations` / `display_messages` / `harness_traces` |
-| Graph checkpoint（消息、todos、phase、file 状态等） | `MongoDBSaver` | `checkpointing_db.checkpoints` / `checkpoint_writes` |
-| 跨会话 Store（偏好、情节、`/memories/` 文件） | `MongoDBStore` | `erp_agent.langgraph_store` |
+| 数据                                                | 实现             | 位置                                                                    |
+| --------------------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
+| 会话列表 / 展示消息 / 阶段 trace                    | `MongoStorage` | `erp_agent.conversations` / `display_messages` / `harness_traces` |
+| Graph checkpoint（消息、todos、phase、file 状态等） | `MongoDBSaver` | `checkpointing_db.checkpoints` / `checkpoint_writes`                |
+| 跨会话 Store（偏好、情节、`/memories/` 文件）     | `MongoDBStore` | `erp_agent.langgraph_store`                                           |
 
 MongoDB 连不上时默认启动失败，避免静默降级；设置 `STORAGE_ALLOW_LOCAL_FALLBACK=true` 后
 会话/消息落 `backend/.data/state.json`，checkpointer 与 Store 退化为内存（重启即丢）。
 
 ## API
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/chat/stream` | SSE 流式对话（`message` / `user_id` / `username` / `thread_id`） |
-| POST | `/api/chat/{thread_id}/resume` | 中断恢复（`resume.decisions`） |
-| GET | `/api/chat/{thread_id}/state` | 是否处于中断 |
-| GET | `/api/chat/{thread_id}/history` | 展示消息历史 |
-| GET | `/api/history?user_id=` | 会话列表 |
-| GET | `/api/history/{thread_id}/messages` | 指定会话消息 |
-| DELETE | `/api/history/{thread_id}` | 删除会话 |
-| GET | `/api/download/{filename}` | 下载生成文件 |
-| GET | `/health` | 健康检查 |
+| 方法   | 路径                                  | 说明                                                                     |
+| ------ | ------------------------------------- | ------------------------------------------------------------------------ |
+| POST   | `/api/chat/stream`                  | SSE 流式对话（`message` / `user_id` / `username` / `thread_id`） |
+| POST   | `/api/chat/{thread_id}/resume`      | 中断恢复（`resume.decisions`）                                         |
+| GET    | `/api/chat/{thread_id}/state`       | 是否处于中断                                                             |
+| GET    | `/api/chat/{thread_id}/history`     | 展示消息历史                                                             |
+| GET    | `/api/history?user_id=`             | 会话列表                                                                 |
+| GET    | `/api/history/{thread_id}/messages` | 指定会话消息                                                             |
+| DELETE | `/api/history/{thread_id}`          | 删除会话                                                                 |
+| GET    | `/api/download/{filename}`          | 下载生成文件                                                             |
+| GET    | `/health`                           | 健康检查                                                                 |
 
 SSE 事件：`thinking`、`token`、`phase`、`todo_update`、`tool_start`、`tool_args`、`tool_result`、
 `tool_end`、`review_result`、`interrupt`、`done`、`error`。
@@ -250,12 +248,12 @@ MCP Server 要先于**第一条对话**就绪：Agent 在首次请求时构建�
 
 模型 `deepseek-v4.1-flash`（OpenAI 兼容端点）+ 模拟 ERP，非线上成功率。
 
-| 项目 | 结果 | 口径 |
-|---|---|---|
-| 业务验收 36/36 | test-v1 18/18、extended-v1 18/18，12 类场景 × 3 个参数变体 | 141 次模型响应，input 1,096,155 / output 30,689 tokens，缺 usage 0；审批前写入 0 次 |
-| Skills 渐进披露 | full 与 index 均 45/46；system prompt 6,441 → 1,430 字符，tokens 129,190 → 28,516 | 46 条任务，单模型单轮 |
-| 记忆注入 | 10/100/300 条记忆注入均为 868 字符 | 字符数，不是 token |
-| 记忆检索 R@5 | 默认上限 200：50/200 条为 1.000；500 条只剩 200 条，R@5 0.067；上限放到 500 后回到 1.000（MRR 0.983） | 合成数据 30 条查询 |
+| 项目            | 结果                                                                                                  | 口径                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 业务验收 36/36  | test-v1 18/18、extended-v1 18/18，12 类场景 × 3 个参数变体                                           | 141 次模型响应，input 1,096,155 / output 30,689 tokens，缺 usage 0；审批前写入 0 次 |
+| Skills 渐进披露 | full 与 index 均 45/46；system prompt 6,441 → 1,430 字符，tokens 129,190 → 28,516                   | 46 条任务，单模型单轮                                                               |
+| 记忆注入        | 10/100/300 条记忆注入均为 868 字符                                                                    | 字符数，不是 token                                                                  |
+| 记忆检索 R@5    | 默认上限 200：50/200 条为 1.000；500 条只剩 200 条，R@5 0.067；上限放到 500 后回到 1.000（MRR 0.983） | 合成数据 30 条查询                                                                  |
 
 报告由脚本从 `results.jsonl` 生成，判定用字段/事件精确比对，不让模型自评。
 **原始数据随仓库发布**（`backend/evals/**/results/`：dataset / manifest / results.jsonl / summary，
