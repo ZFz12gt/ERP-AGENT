@@ -11,6 +11,15 @@ import HarnessPhaseBar from "./HarnessPhaseBar";
 import ToolCallToggle from "@/components/common/ToolCallToggle";
 import InterruptBanner from "@/components/interrupt/InterruptBanner";
 
+/** 评审结论只给中文徽章；英文原文折叠在 details 里，不喊到用户脸上。 */
+const VERDICT_LABELS: Record<string, string> = {
+  satisfied: "✅ 已通过评审",
+  needs_revision: "⚠️ 评审未通过",
+  failed: "⚠️ 评审无法判定",
+  max_iterations_reached: "⚠️ 达到评审轮次上限",
+  grader_error: "⚠️ 评审器异常",
+};
+
 interface Props {
   messages: ChatMessage[];
   streaming: boolean;
@@ -86,18 +95,27 @@ export default function ChatArea({
       {reviewResult && (
         <div className="px-6 pb-2 -mt-2">
           <div
-            className={`inline-flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs ${
               reviewResult.verdict === "satisfied"
                 ? "bg-green-50 border-green-200 text-green-700"
                 : "bg-amber-50 border-amber-200 text-amber-700"
             }`}
           >
-            <span className="whitespace-pre-wrap">
-              {reviewResult.verdict === "satisfied"
-                ? "✅ 已通过评审"
-                : `⚠️ 未通过：${reviewResult.explanation || reviewResult.verdict}`}
-            </span>
+            <span>{VERDICT_LABELS[reviewResult.verdict] ?? "评审结束"}</span>
+            {reviewResult.iteration > 1 && (
+              <span className="text-[10px] opacity-60">第 {reviewResult.iteration} 轮</span>
+            )}
           </div>
+          {reviewResult.verdict !== "satisfied" && reviewResult.explanation && (
+            <details className="mt-1 max-w-3xl text-[11px] text-gray-500">
+              <summary className="cursor-pointer select-none hover:text-gray-700">
+                查看评审意见（原文）
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap leading-relaxed">
+                {reviewResult.explanation}
+              </p>
+            </details>
+          )}
         </div>
       )}
 

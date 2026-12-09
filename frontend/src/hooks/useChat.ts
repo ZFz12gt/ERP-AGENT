@@ -117,8 +117,9 @@ export function useChat() {
         }
 
         case "interrupt":
+          // 后端把 InterruptData 的字段平铺在事件里（与 phase/tool_* 一致），不再包一层 data。
           setInterrupted(true);
-          setInterruptData(event.data);
+          setInterruptData(event);
           break;
 
         case "thinking":
@@ -153,8 +154,8 @@ export function useChat() {
           setStreaming(false);
           setThinking(false);
           assistantMsgRef.current = assistantMsgRef.current
-            ? `${assistantMsgRef.current}\n\n> ⚠️ ${event.message}`
-            : `⚠️ ${event.message}`;
+            ? `${assistantMsgRef.current}\n\n> ⚠️ 出错了：${event.message}`
+            : `> ⚠️ 出错了：${event.message}`;
           updateAssistantMessage();
           break;
 
@@ -226,6 +227,12 @@ export function useChat() {
     onError: (err) => {
       setError(err.message);
       setStreaming(false);
+      setThinking(false);
+      // 流断了必须落到消息里，否则用户看到的是一条没有下文的回答
+      assistantMsgRef.current = assistantMsgRef.current
+        ? `${assistantMsgRef.current}\n\n> ⚠️ 连接中断，请重试：${err.message}`
+        : `> ⚠️ 连接中断，请重试：${err.message}`;
+      updateAssistantMessage();
     },
     onComplete: () => {
       setStreaming(false);

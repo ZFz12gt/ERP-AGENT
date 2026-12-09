@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { AlertCircle, Send } from "lucide-react";
 import { InterruptData } from "@/lib/types";
+import KeyValueTable from "@/components/common/KeyValueTable";
+import { labelOf } from "@/lib/fieldLabels";
 
 interface Props {
   data: InterruptData;
@@ -41,7 +43,7 @@ export default function SupplementForm({ data, onSubmit }: Props) {
                   key={f}
                   className="px-2 py-0.5 bg-amber-100 text-amber-700 text-[11px] rounded-full border border-amber-200"
                 >
-                  {f}
+                  {labelOf(f)}
                 </span>
               ))}
             </div>
@@ -51,9 +53,9 @@ export default function SupplementForm({ data, onSubmit }: Props) {
         {data.extracted_data && Object.keys(data.extracted_data).length > 0 && (
           <div className="mb-3 p-2 bg-white/60 rounded-lg">
             <span className="text-[11px] text-amber-600 font-medium">已提取数据:</span>
-            <pre className="text-[11px] text-gray-600 mt-1 whitespace-pre-wrap">
-              {JSON.stringify(data.extracted_data, null, 2)}
-            </pre>
+            <div className="mt-1">
+              <KeyValueTable data={data.extracted_data} />
+            </div>
           </div>
         )}
 

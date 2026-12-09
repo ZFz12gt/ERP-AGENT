@@ -2,6 +2,8 @@
 
 import { ShieldCheck, Check, X } from "lucide-react";
 import { InterruptData } from "@/lib/types";
+import KeyValueTable from "@/components/common/KeyValueTable";
+import { toolLabelOf } from "@/lib/fieldLabels";
 
 interface Props {
   data: InterruptData;
@@ -14,28 +16,7 @@ export default function ApprovalCard({ data, onApprove, onReject }: Props) {
   // 老版本后端只发 order_data/tool_args，保留对象渲染作为兼容路径。
   const approvals =
     data.approvals && data.approvals.length > 0 ? data.approvals : null;
-  const fallbackEntries: [string, unknown][] = Object.entries(
-    data.order_data || data.tool_args || {}
-  );
-
-  const renderArgs = (args: Record<string, unknown>) => (
-    <table className="w-full text-xs">
-      <tbody>
-        {Object.entries(args).map(([key, value]) => (
-          <tr key={key} className="border-b border-blue-50 last:border-0">
-            <td className="py-1.5 pr-3 text-gray-500 font-medium whitespace-nowrap">
-              {key}
-            </td>
-            <td className="py-1.5 text-gray-800">
-              {typeof value === "object"
-                ? JSON.stringify(value)
-                : String(value)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+  const fallbackData = data.order_data || data.tool_args || {};
 
   return (
     <div className="mx-6 mb-3 animate-fade-in">
@@ -51,11 +32,11 @@ export default function ApprovalCard({ data, onApprove, onReject }: Props) {
           以下操作需要您的审批确认：
           {approvals ? (
             approvals.length === 1 && (
-              <span className="font-medium"> {approvals[0].tool_name}</span>
+              <span className="font-medium"> {toolLabelOf(approvals[0].tool_name)}</span>
             )
           ) : (
             data.tool_name && (
-              <span className="font-medium"> {data.tool_name}</span>
+              <span className="font-medium"> {toolLabelOf(data.tool_name)}</span>
             )
           )}
         </p>
@@ -69,16 +50,17 @@ export default function ApprovalCard({ data, onApprove, onReject }: Props) {
               >
                 {approvals.length > 1 && (
                   <div className="mb-2 text-xs font-medium text-blue-800">
-                    {index + 1}. {request.tool_name || "未知工具"}
+                    {index + 1}. {toolLabelOf(request.tool_name)}
                   </div>
                 )}
-                {Object.keys(request.args).length > 0 &&
-                  renderArgs(request.args)}
+                {Object.keys(request.args).length > 0 && (
+                  <KeyValueTable data={request.args} />
+                )}
               </div>
             ))
-          : fallbackEntries.length > 0 && (
+          : Object.keys(fallbackData).length > 0 && (
               <div className="mb-4 p-3 bg-white/70 rounded-lg border border-blue-100">
-                {renderArgs(Object.fromEntries(fallbackEntries))}
+                <KeyValueTable data={fallbackData} />
               </div>
             )}
 
