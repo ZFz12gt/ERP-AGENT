@@ -352,6 +352,12 @@ async def stream_chat_response(
                 content = getattr(token, "content", "")
                 tool_call_chunks = getattr(token, "tool_call_chunks", None)
 
+                # 只播模型输出。SafeRubricMiddleware 会把评审结果以 HumanMessage
+                # 回注（name/lc_source=rubric_grader），它的正文是英文评审意见，
+                # 不能当助手念给用户听。
+                if token_type == "human" or getattr(token, "name", None) == "rubric_grader":
+                    continue
+
                 # AIMessage with tool_call_chunks → tool_start / tool_args
                 if tool_call_chunks:
                     # 首次收到工具调用时结束 thinking 状态
@@ -360,6 +366,10 @@ async def stream_chat_response(
                         thinking_emitted = True
                     for tc in tool_call_chunks:
                         if isinstance(tc, dict):
+                            if tc.get("name") == "GraderResponse":
+                                # 结构化评审的伪工具调用（deepagents rubric 的 schema 名），
+                                # 不是业务工具，不进工具列表也不推给前端。
+                                continue
                             if tc.get("name"):
                                 tool_calls_buffer.append(
                                     {
@@ -388,6 +398,9 @@ async def stream_chat_response(
                 # ToolMessage → tool_result / tool_end
                 if token_type == "tool":
                     tool_name = getattr(token, "name", "unknown")
+                    if tool_name == "GraderResponse":
+                        # 同上：评审器的结构化输出，不是业务工具结果。
+                        continue
                     tool_content = content if isinstance(content, str) else str(content)
                     # 更新 buffer 中对应工具的状态
                     for tc in tool_calls_buffer:
@@ -412,7 +425,9 @@ async def stream_chat_response(
                     continue
 
                 # AIMessage 纯文本 → token 事件
-                if content and isinstance(content, str) and content.strip():
+                # 不能用 content.strip() 判空：纯换行/缩进的 token 也是有效内容，
+                # 丢掉它会把整段 markdown 压成一行（标题、表格、列表全部失效）。
+                if content and isinstance(content, str):
                     # 首次收到 token 时结束 thinking
                     if not thinking_emitted:
                         yield sse_event("thinking", {"status": "end"})
