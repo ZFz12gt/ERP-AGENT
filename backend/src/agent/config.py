@@ -8,12 +8,16 @@ from langchain_deepseek import ChatDeepSeek
 from .env_utils import get_env, get_env_bool, get_env_int
 
 # ============ LLM 配置 ============
-LLM_MODEL = get_env("LLM_MODEL", "deepseek-flash")
+LLM_MODEL = get_env("LLM_MODEL", "deepseek-chat")
 LLM_BASE_URL = get_env("LLM_BASE_URL", "https://api.deepseek.com")
 LLM_API_KEY = get_env("DEEPSEEK_API_KEY", "")
 LLM_TEMPERATURE = 0.1
 LLM_MAX_TOKENS = 4096
 LLM_REASONING_EFFORT = get_env("LLM_REASONING_EFFORT", "high")
+# 端点是否支持 thinking 扩展参数。官方 DeepSeek API 不认识 extra_body.thinking /
+# reasoning_effort，接官方端点时置 false（不发送该字段）；自建 OpenAI 兼容端点
+# 支持扩展思考时保持默认 true。
+LLM_THINKING_SUPPORTED = get_env_bool("LLM_THINKING", True)
 
 
 def get_llm(
@@ -42,6 +46,9 @@ def get_llm(
     }
     if timeout is not None:
         common_kwargs["timeout"] = timeout
+    if not LLM_THINKING_SUPPORTED:
+        # 端点不支持 thinking 扩展字段：一个都不发，只靠模型自身能力。
+        return ChatDeepSeek(**common_kwargs, temperature=LLM_TEMPERATURE)
     if thinking:
         return ChatDeepSeek(
             **common_kwargs,

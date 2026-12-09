@@ -1,7 +1,25 @@
 # ERP 智能采购助手
 
+[![CI](https://github.com/ZFz12gt/ERP-AGENT/actions/workflows/ci.yml/badge.svg)](https://github.com/ZFz12gt/ERP-AGENT/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](backend/requirements.txt)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](frontend/package.json)
+[![tests](https://img.shields.io/badge/tests-158%20passed-brightgreen.svg)](backend/src/test)
+
 基于 DeepAgent + LangGraph + MCP 的摩托车零部件采购 Agent。按 Harness Engineering 的
 **Planning → Executing → Review → Result** 组织执行，前端实时展示阶段、待办、工具调用与审批中断。
+
+<!--
+界面截图/动图放这里（录好后取消注释，图片放 docs/images/）：
+
+| 一次完整对话 | HITL 审批 |
+|---|---|
+| <img src="docs/images/chat.png" width="420"> | <img src="docs/images/approval.png" width="420"> |
+| <img src="docs/images/chart.png" width="420"> | <img src="docs/images/download.png" width="420"> |
+-->
+
+> 没装 ERP、没装 MongoDB、没有 Docker 也能看到界面和完整链路：`./start_local.sh --demo --with-frontend`
+> 会起假 ERP（`demo/mock_erp.py`）+ MCP Server + 后端 + 前端，只需一个模型 Key。
 
 ## 功能
 
@@ -185,14 +203,20 @@ SSE 事件：`thinking`、`token`、`phase`、`todo_update`、`tool_start`、`to
 ### 一键脚本（bash，Windows Git Bash / WSL 可用）
 
 ```bash
-./start_local.sh                                     # 默认 deepseek-v4.1-flash @ 127.0.0.1:8317/v1
-./start_local.sh qwen3.5-9b http://127.0.0.1:8080/v1  # 换模型/端点
+./start_local.sh                                     # 用 backend/.env 的模型；无 .env 则官方 deepseek-flash
+./start_local.sh qwen3.5-9b http://127.0.0.1:8080/v1  # 换模型/端点（自建、代理都行）
+./start_local.sh --demo --with-frontend              # 假 ERP + 后端 + 前端，无需真实 ERP
 ./start_local.sh --with-frontend                     # 连前端一起起
 ./start_local.sh --docker                            # 打开 Docker 沙箱（图表/文档需要）
-./start_local.sh --stop                              # 停 9000/8000/3000
+./start_local.sh --stop                              # 停 9000/8000/3000/8081
 ```
 
 脚本先自检端点与模型名，只导出环境变量，不改 `backend/.env`。默认 `warm_pool=0`（不起沙箱）。
+`--demo` 起的是 `demo/mock_erp.py`：虚构的火花塞/刹车片供应商与库存，只实现工具真正调用的那几个接口，
+用于在没有 ERP 后端的环境跑通「查询 → 分析 → 审批 → 下单」。
+
+配置来源优先级：命令行参数 > `LLM_MODEL`/`LLM_BASE_URL` > `backend/.env` > 官方默认；
+Key 取 `DEEPSEEK_API_KEY` > `backend/.env`。官方端点会自动设 `LLM_THINKING=0`（它不认识 thinking 参数）。
 
 ### 手动启动
 
@@ -268,9 +292,11 @@ backend/
    ├─ api_view/            # FastAPI、存储适配、MongoDB Store
    ├─ mcp_server/          # 23 个 ERP 工具 + 返回信封
    ├─ skills/              # 技能文件
-   └─ test/
+   └─ test/                # 158 个单元/回归测试，不需要真实模型/Mongo/Docker
 frontend/src/              # app / components / hooks / lib
+demo/mock_erp.py           # 演示用假 ERP（虚构数据，仅用于本地跑通链路）
 docs/                      # 可观测性、技能等专题说明
+.github/workflows/ci.yml   # 后端单测 + 前端构建
 ```
 
 ## 开发指引
@@ -280,4 +306,16 @@ docs/                      # 可观测性、技能等专题说明
 - 加/改中间件：`backend/src/agent/middlewares/`，在 `main_agent.py` 中间件栈插入（顺序有意义）
 - 改子Agent：`backend/src/agent/subagents/configs/*.yaml`
 - 改审查策略：`backend/src/agent/harness_config.yaml` + `review_policy.py`，改后重启后端
-- 文档：`docs/`；个人教程在 `Tutorial/`（不随仓库发布）
+- 文档：`docs/`；接口/字段细节以代码为准
+
+## 局限
+
+- 评测用的是本地模拟 ERP，数字不代表线上成功率
+- 记忆写入是读-改-写，不是事务；多实例并发下可能丢更新
+- 记忆检索是子串/二元组匹配，不是 BM25 或向量检索
+- 子 Agent 只有 2 个（采购分析 / 订单），按需再加
+- `web_search` 依赖端点的 Responses API `web_search` 工具，官方 DeepSeek 未开放
+
+## License
+
+[MIT](LICENSE)

@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""临时 mock ERP（仅用于本地可观测性演示，可随时删除）"""
+"""演示用假 ERP（127.0.0.1:8081）。
+
+只实现 MCP 工具真正读到的几个接口，供应商/零部件/库存全是虚构数据，用于在没有真实
+ERP 后端时跑通「查询 → 分析 → 审批 → 下单」全链路。它不是 ERP 行为契约：接口字段以
+backend/src/mcp_server/tools/ 里的调用为准。
+
+    python demo/mock_erp.py          # 独立启动
+    ./start_local.sh --demo          # 连同 MCP / 后端一起起
+"""
 import uvicorn
 from fastapi import FastAPI, Request
 

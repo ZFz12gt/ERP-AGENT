@@ -57,7 +57,7 @@
 
 ```bash
 cd backend
-.venv/Scripts/python.exe evals/observability/demo_erp.py &
+.venv/Scripts/python.exe ../demo/mock_erp.py &   # 假 ERP (8081)
 .venv/Scripts/python.exe -m src.mcp_server.server_main &
 .venv/Scripts/python.exe -m uvicorn src.api_view.web_main:app --port 8000
 .venv/Scripts/python.exe -m evals.observability.drive_cases

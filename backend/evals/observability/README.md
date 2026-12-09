@@ -6,7 +6,9 @@
 |---|---|
 | `collect.py` | 拉 observation（游标分页）→ 按 trace 汇总 → 写 `results/latest.json` |
 | `drive_cases.py` | 发 4 条真实对话（问答 / 查库存 / 多工具对比 / 触发审批），记录客户端时延与事件序列 |
-| `demo_erp.py` | 127.0.0.1:8081 的假 ERP，让工具调用有真实返回 |
+
+假 ERP 已上提为仓库级 demo：仓库根的 `demo/mock_erp.py`（127.0.0.1:8081），
+让工具调用有真实返回。
 
 ## 复现
 
@@ -15,7 +17,8 @@ cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-observability.txt
 # .env: ERP_LANGFUSE_ENABLED=true + LANGFUSE_* + ERP_TRACE_HASH_KEY
 
-.venv/Scripts/python.exe evals/observability/demo_erp.py &
+cd .. && .venv/Scripts/python.exe demo/mock_erp.py &   # 假 ERP (8081)
+cd backend
 .venv/Scripts/python.exe -m src.mcp_server.server_main &
 .venv/Scripts/python.exe -m uvicorn src.api_view.web_main:app --host 127.0.0.1 --port 8000
 
